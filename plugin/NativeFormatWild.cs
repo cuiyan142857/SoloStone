@@ -28,11 +28,26 @@ internal static partial class NativeUIProbe
     }
 
     private static bool LocalCardRotated(EntityDef __0, ref bool __result) => AnswerWild(__0, wild => wild, ref __result);
-    private static bool LocalWildCard(EntityDef __0, ref bool __result) => AnswerWild(__0, wild => wild, ref __result);
-    private static bool LocalStandardCard(EntityDef __0, ref bool __result) => AnswerWild(__0, wild => !wild, ref __result);
+    private static bool LocalWildCard(EntityDef __0, ref bool __result)
+    {
+        if (ClassicPrinting(__0)) { __result = false; return false; }
+        return AnswerWild(__0, wild => wild, ref __result);
+    }
+
+    private static bool ClassicPrinting(EntityDef def) => active && def != null && def.GetCardSet() == TAG_CARD_SET.VANILLA;
+    private static bool LocalStandardCard(EntityDef __0, ref bool __result)
+    {
+        if (ClassicPrinting(__0)) { __result = false; return false; }
+        return AnswerWild(__0, wild => !wild, ref __result);
+    }
 
     private static bool LocalCardValidForFormat(FormatType __0, EntityDef __1, ref bool __result)
     {
+        if (ClassicPrinting(__1))
+        {
+            __result = __0 == FormatType.FT_CLASSIC && LocalDecks.IsLegalClassicCard(__1.GetCardId());
+            return false;
+        }
         if (__0 == FormatType.FT_STANDARD) return AnswerWild(__1, wild => !wild, ref __result);
         if (__0 == FormatType.FT_WILD) return AnswerWild(__1, wild => true, ref __result);
         return true;

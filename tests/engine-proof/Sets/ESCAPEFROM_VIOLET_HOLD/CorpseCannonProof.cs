@@ -16,6 +16,9 @@ internal static class CorpseCannonProof
         Core2026Proof.Check(weapon.AttackDamage == 1 && weapon.Durability == 3 && g.Process(HeroAttackTask.Any(p, p.Opponent.Hero)), "printed weapon and first attack");
         var ghoul = p.BoardZone.Last(); Core2026Proof.Check(ghoul.Card.Id == "HERO_11bpt" && ghoul.AttackDamage == 1 && ghoul.Health == 1 && ghoul.HasCharge && p.BoardZone.First() == left, "hero attack appends exact 1/1 Charge Ghoul");
         Attack(g, left, p.Opponent.Hero); Core2026Proof.Check(p.BoardZone.Count == 2, "minion attack does not summon");
+        int beforeGhoul = p.Opponent.Hero.Damage;
+        Attack(g, ghoul, p.Opponent.Hero);
+        Core2026Proof.Check(p.Opponent.Hero.Damage == beforeGhoul + 1 && ghoul.Zone == p.BoardZone, "Frail Ghoul attacks before expiring");
         var clone = g.Clone(); End(clone); End(clone); Core2026Proof.Check(clone.Process(HeroAttackTask.Any(clone.Player1, clone.Player2.Hero)) && clone.Player1.BoardZone.Last().Card.Id == "HERO_11bpt" && ghoul.Zone == p.BoardZone, "trigger persists and clone isolated");
         End(g); Core2026Proof.Check(ghoul.Zone == p.GraveyardZone, "summoned Ghoul dies at owner end turn");
         Play(g, p.Opponent, "CS2_082"); Core2026Proof.Check(g.Process(HeroAttackTask.Any(p.Opponent, p.Hero)) && p.BoardZone.Count == 1, "opponent attack does not summon"); End(g);

@@ -79,7 +79,7 @@ static partial class Program
         foreach(string key in new[]{"WEB_TOKEN","REGION","locale","LOCALE ",null})
             Check(GameLanguage.LaunchValue(key,"deDE")==null,"no value for launch option "+(key??"null"));
         Check(GameLanguage.LaunchValue("LOCALE","deDE")=="deDE" && GameLanguage.LaunchValue("LOCALE",null)==null && GameLanguage.LaunchValue("LOCALE","../x")==null,"LOCALE carries only a client locale");
-        string probe=File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"plugin-source","OfflineProbe.cs"));
+        string probe=File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"plugin-source","OfflineProbe.cs")).Replace("\r\n","\n");
         Check(probe.Contains("harmony.Patch(launchOptions,\n            prefix: new HarmonyMethod(typeof(OfflineProbe), nameof(LaunchOption)));"),"GetLaunchOption goes through the language-aware guard");
         Check(probe.Contains("__result = NativeLanguageOption.LaunchOption(__0); } catch (Exception) { __result = null; }"),"the guard answers null when the language lookup fails");
     }

@@ -135,7 +135,7 @@ internal static class NativeFpsCounter
                 content.text = NativeFpsCounterText.Overlay(labelReady, labelFps);
                 extent = text.CalcSize(content);
             }
-            FpsRect place = FpsCounterLayout.PlaceFps(Screen.width, Screen.height, NativeBrandLabel.PlacedThisFrame, extent.x, extent.y);
+            FpsRect place = FpsCounterLayout.PlaceFps(Screen.width, Screen.height, NativeBrandLabel.PlacedThisFrame, extent.x, extent.y, UniversalInputManager.UsePhoneUI);
             var area = new Rect(place.X, place.Y, place.Width, place.Height);
             float offset = Mathf.Max(1f, size / 14f);
             GUI.Label(new Rect(area.x + offset, area.y + offset, area.width, area.height), content, shadow);

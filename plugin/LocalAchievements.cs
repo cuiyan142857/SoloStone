@@ -48,10 +48,52 @@ internal sealed class LocalAchievementReward
         HeroSkinId, LinkedMilestoneId);
 }
 
+internal static class DungeonRunAchievements
+{
+    internal const string Mode = "loot";
+    internal const string AllClasses = "dungeon-run-all-classes";
+    internal const string AllBosses = "dungeon-run-all-bosses";
+    internal const string AfterTie = "dungeon-run-after-tie";
+    internal const string ThreeClears = "dungeon-run-three-clears";
+
+    internal static readonly string[] Classes = new[] {
+        "DRUID", "HUNTER", "MAGE", "PALADIN", "PRIEST", "ROGUE", "SHAMAN", "WARLOCK", "WARRIOR"
+    }.Select(classId => CultureInfo.InvariantCulture.TextInfo.ToTitleCase(classId.ToLowerInvariant())).ToArray();
+    internal static readonly (string Id, string Name)[] Bosses = {
+        ("azari-the-devourer", "Azari, the Devourer"),
+        ("king-togwaggle", "King Togwaggle"),
+        ("the-darkness", "The Darkness"),
+        ("vustrasz-the-ancient", "Vustrasz the Ancient"),
+        ("xol-the-unscathed", "Xol the Unscathed")
+    };
+
+    internal static string ClassFeat(string name) => "dungeon-run-clear-" + name.ToLowerInvariant();
+    internal static string BossFeat(string id) => "dungeon-run-boss-" + id;
+    internal static bool IsFeat(string id) => id != null && id.StartsWith("dungeon-run-", StringComparison.Ordinal);
+
+    internal static IEnumerable<(string Id, string Name, string Condition, int Points)> Feats()
+    {
+        foreach (string name in Classes)
+            yield return (ClassFeat(name), "Dungeon Run: " + name, "Clear Dungeon Run as " + name + ".", 10);
+        yield return (AllClasses, "Dungeon Run: All Classes", "Clear Dungeon Run with all nine classes.", 50);
+        foreach (var boss in Bosses)
+            yield return (BossFeat(boss.Id), "Dungeon Run: " + boss.Name, "Defeat " + boss.Name + " as the final boss of Dungeon Run.", 10);
+        yield return (AllBosses, "Dungeon Run: All Final Bosses", "Defeat all five Dungeon Run final bosses across your clears.", 50);
+        yield return (AfterTie, "Dungeon Run: Second Chance", "Clear Dungeon Run after tying a boss fight in that run.", 25);
+        yield return (ThreeClears, "Dungeon Run: Back for More", "Clear Dungeon Run three times with the same class.", 25);
+    }
+
+    internal static int Clears(LocalRunSlot slot, string name)
+    {
+        var row = slot?.Wins.FirstOrDefault(wins => wins.Class == name.ToUpperInvariant());
+        return row == null ? 0 : row.Runs - row.DebugRuns;
+    }
+}
+
 internal static class LocalAchievementCatalog
 {
     internal const int Version = 1;
-    private static readonly LocalAchievementDefinition[] Definitions = {
+    private static readonly LocalAchievementDefinition[] Definitions = new[] {
         A("calculated", "Calculated.", "Win with exactly 1 Health and 0 Armor after the final resolution.", cardBackId: 519),
         A("out-of-cards-not-ideas", "Out of Cards, Not Ideas", "Win while both your deck and hand contain 0 cards after the final resolution.", cardBackId: 516),
         A("seven-card-pickup", "Seven-Card Pickup", "One spell you play destroys all seven enemy minions that were on board when it began resolving; none may leave through bounce, transform, control change, or silence-only removal.", gold: 200),
@@ -116,7 +158,7 @@ internal static class LocalAchievementCatalog
         A("first-diamond-mastery", "Diamond Standard", "Unlock your first Diamond card through card mastery."),
         A("fifty-golden-masteries", "Golden Library", "Unlock 50 Golden cards through card mastery."),
         A("all-premium-deck", "All That Glitters", "Win an eligible match of at least four turns with a personal deck whose every card is premium.")
-    };
+    }.Concat(DungeonRunAchievements.Feats().Select(feat => A(feat.Id, feat.Name, feat.Condition))).ToArray();
 
     internal static IReadOnlyList<LocalAchievementDefinition> All => Definitions.Select(x => x.Copy()).ToArray();
 
@@ -130,6 +172,13 @@ internal static class LocalAchievementCatalog
         int standardPacks = 0, int cardBackId = 0, string heroSkinId = null, string linkedMilestoneId = null)
         => new LocalAchievementDefinition(id, name, condition,
             new LocalAchievementReward(gold, dust, standardPacks, cardBackId, heroSkinId, linkedMilestoneId));
+}
+
+public sealed class LocalDungeonRunFeatUnlock
+{
+    public string Id;
+    public string UnlockedUtc;
+    public bool Shown;
 }
 
 public sealed class LocalAchievementState
@@ -527,7 +576,7 @@ internal static class LocalAchievementEvaluator
         var earned = new List<LocalAchievementCandidate>();
         foreach (var definition in LocalAchievementCatalog.All)
         {
-            if (unlocked.Contains(definition.Id)) continue;
+            if (unlocked.Contains(definition.Id) || DungeonRunAchievements.IsFeat(definition.Id)) continue;
             var witness = context.Witness(definition.Id);
             if (witness != null) earned.Add(new LocalAchievementCandidate(definition.Id, witness));
         }

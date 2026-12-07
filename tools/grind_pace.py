@@ -292,7 +292,7 @@ def shop_deck_costs(root, definitions, core, active_sets, extra_ids):
             owned[card["cardId"]] = card["copies"]
     rows = []
     for product in products:
-        if product["Kind"] != "Deck":
+        if product["Kind"] != "Deck" or product.get("Format") == "Classic":
             continue
         recipe = recipes[product["RecipeId"]]
         needs = recipe.get("pending", {}).get("needs", [])

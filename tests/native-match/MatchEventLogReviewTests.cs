@@ -11,6 +11,7 @@ using SabberStoneCore.Actions;
 using SabberStoneCore.Enums;
 using SabberStoneCore.Kettle;
 using SabberStoneCore.Model;
+using SabberStoneCore.Model.Decisions;
 using SabberStoneCore.Model.Entities;
 using SabberStoneCore.Tasks.PlayerTasks;
 using SabberStoneCore.Tasks;
@@ -49,7 +50,8 @@ internal static partial class Program
         Case("F2 real Rewind: one REWIND line, no flood, counts resynced", RealRewind);
         Case("F2 reset batch with abandoned attempt keeps counts true", SyntheticResetBatch);
         Case("F3 legal target count decides random=", LegalTargetCount);
-        Case("F4 automatic Choose One mode is logged", AutomaticChooseOneMode);
+        Case("F4 Pupil logs its random Choose One mode", () => AutomaticChooseOneMode(false));
+        Case("F4 carved Treant logs its selected Choose One mode", () => AutomaticChooseOneMode(true));
         Case("F4 choice offers reach the timeline", ChoiceOffersInTimeline);
         Case("F5 PAYLOAD and DISCOVER_PICK are in order with by=", PayloadAndDiscoverOrder);
         Case("F5 Herald count at the moment, nested", NestedHerald);
@@ -176,6 +178,9 @@ internal static partial class Program
         var (match, _, _) = LoggedBoard();
         var game = match.Game; var player = game.Player1;
         for (int i = 0; i < 3; i++) EngineEntity.FromCard(player, Cards.FromId("CS2_182"), zone: player.HandZone);
+        // #277: a damaged minion is part of the restored state; its reset FULL_ENTITY carries maximum HEALTH plus DAMAGE.
+        var wounded = EngineEntity.FromCard(player, Cards.FromId("CS2_182"), zone: player.BoardZone);
+        ((ICharacter)wounded).Damage = 3;
         FlushHistory(match);
         var sink = new List<string>();
         var log = new MatchEventLog("synth000-0000", sink.Add);
@@ -188,6 +193,7 @@ internal static partial class Program
         log.Observe(game, batch);
         Check(sink.Count(l => l.Contains(" REWIND ")) == 1 && !sink.Any(l => Regex.IsMatch(l, @" (CREATE|SHUFFLE_INTO_DECK|ENCHANT|PAYLOAD) ")),
             "reset batch logs one REWIND and no creations:\n" + string.Join("\n", sink.Take(10)));
+        Check(!sink.Any(l => l.Contains(" RESYNC ")), "a damaged minion in the reset state is not drift:\n" + string.Join("\n", sink.Where(l => l.Contains(wounded.Id.ToString()))));
         int mark = game.PowerHistory.Full.Count;
         sink.Clear();
         Generic.Draw(player);
@@ -222,17 +228,27 @@ internal static partial class Program
         Check(many.Contains("legal=3") && many.Contains("random=yes"), "three legal targets (two Yetis + Taunt): " + many);
     }
 
-    private static void AutomaticChooseOneMode()
+    private static void AutomaticChooseOneMode(bool carved)
     {
         var (match, _, lines) = LoggedBoard();
         var game = match.Game; var player = game.Player1;
         EngineEntity.FromCard(game.Player2, Cards.FromId("CS2_179"), zone: game.Player2.BoardZone);
-        var treant = EngineEntity.FromCard(player, Cards.FromId("MEND_046t"), zone: player.HandZone);
-        var carved = PayloadRules.StoreCard(treant, 1, Cards.FromId("EX1_154")); treant[GameTag.TAG_SCRIPT_DATA_NUM_1] = carved.Id;
+        var host = EngineEntity.FromCard(player, Cards.FromId(carved ? "MEND_046t" : "TIME_704t"), zone: player.HandZone);
+        var wrath = PayloadRules.StoreCard(host, 1, Cards.FromId("EX1_154"));
+        host[GameTag.TAG_SCRIPT_DATA_NUM_1] = wrath.Id;
         FlushHistory(match); lines.Clear();
-        PlayAndFlush(match, player, treant);
+        PlayAndFlush(match, player, host);
+        if (carved)
+        {
+            Check(player.Choice?.Choices.Count == 2 && !Kind(lines, "CAST").Any(), "carved Wrath waits for a mode before logging a cast");
+            var decision = game.GetPendingDecisions().Single();
+            Check(game.TryAnswer(new DecisionAnswer(decision.Id, decision.ControllerId, new[] { player.Choice.Choices[1] }), out var error),
+                "accept carved Wrath's second mode: " + error);
+            FlushHistory(match);
+        }
         var cast = Kind(lines, "CAST").Single(l => l.Contains("card=EX1_154#"));
-        Check(Regex.IsMatch(cast, @"mode=[12]/2 \S+") , "automatic Choose One names the picked mode: " + cast);
+        Check(carved ? cast.Contains("mode=2/2") && cast.Contains("mode-random=no")
+            : Regex.IsMatch(cast, @"mode=[12]/2 \S+") && cast.Contains("mode-random=yes"), "Wrath logs its mode and selection method: " + cast);
     }
 
     private static void ChoiceOffersInTimeline()
@@ -495,7 +511,8 @@ internal static partial class Program
         var opField = typeof(HistoryFacts).GetField("NextOperation", BindingFlags.Instance | BindingFlags.NonPublic);
         long operationsBefore = (long)opField.GetValue(game.HistoryFacts);
         var open = ChoiceRetirementPlay(match, capture, tracking, 0);
-        match.SendChoices(open.Id, new List<int> { player.Choice.Choices.First() });
+        // The wire offer is a display proxy; the engine's own choice keeps the SETASIDE original.
+        match.SendChoices(open.Id, new List<int> { open.Entities[0] });
         int rewind = player.Choice.Choices.Single(id => game.IdEntityDic[id].Card.Id == "TIME_000tb");
         match.SendChoices(capture.Last<EntityChoices>(17).Id, new List<int> { rewind });
         player = game.Player1;

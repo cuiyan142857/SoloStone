@@ -44,12 +44,15 @@ namespace SabberStoneCore.Model.Zones
         private List<Spell> _auras;
         public IReadOnlyList<Spell> Auras => _auras?.Where(s => s.IsAura).ToArray() ?? Array.Empty<Spell>();
         public IReadOnlyList<Spell> ModernQuests => (IReadOnlyList<Spell>)_modernQuests ?? Array.Empty<Spell>();
-        // Tag 1192 marks a Sidequest (e.g. Storm the Gates). A Sidequest sits beside one ordinary Quest and both occupy
-        // secret slots, so the separate legacy Quest slot is only counted here while a Sidequest is active. Without
-        // one, Quest keeps its own slot as before. Sidequests are also not part of the guaranteed Quest draw in the
-        // opening hand (Game.BeginDraw).
-        public int OccupiedSecretSlots => _count + (_modernQuests?.Count ?? 0)
-            + (Quest != null && _modernQuests?.Any(q => q.Card[(GameTag)1192] != 0) == true ? 1 : 0);
+        public int OccupiedSecretSlots => _count + (_modernQuests?.Count ?? 0) + (Quest == null ? 0 : 1)
+            + (_auras?.Count ?? 0);
+
+        internal bool CanPlay(Spell spell)
+        {
+            if (spell.IsQuest) return Actions.QuestRules.CanInstall(Controller, spell.Card);
+            if (spell.IsSecret) return !IsFull && !HasSameCard(spell.Card);
+            return !IsFull || !spell.IsAuraSigilOrObjective;
+        }
 
 		public SecretZone(Controller controller) : base(Zone.SECRET, SecretZoneMaxSize)
 		{
@@ -82,13 +85,15 @@ namespace SabberStoneCore.Model.Zones
             }
 		}
 
-		public override bool IsFull => OccupiedSecretSlots == SecretZoneMaxSize;
-        public override int FreeSpace => SecretZoneMaxSize - OccupiedSecretSlots;
+		public override bool IsFull => OccupiedSecretSlots >= SecretZoneMaxSize;
+        public override int FreeSpace => Math.Max(0, SecretZoneMaxSize - OccupiedSecretSlots);
 
         public override void MoveTo(Spell entity, int zonePosition = -1)
         {
-            if (entity.IsAura || Actions.ObjectiveRules.IsObjective(entity) || Actions.SigilRules.IsSigil(entity))
+            if (entity.IsAuraSigilOrObjective)
             {
+                if (IsFull)
+                    throw new ZoneException("The shared secret area is full.");
                 if (entity.Controller != Controller || entity.Zone != null && entity.Zone != this)
                     throw new ZoneException("Aura must be detached and owned by this controller.");
                 (_auras ??= new List<Spell>()).Add(entity);
@@ -99,8 +104,6 @@ namespace SabberStoneCore.Model.Zones
                 entity.OrderOfPlay = Game.NextOop;
                 return;
             }
-            if ((_modernQuests?.Count ?? 0) != 0 && IsFull)
-                throw new ZoneException("The shared secret area is full.");
             base.MoveTo(entity, zonePosition);
             // Generated secrets never visited a positioning zone to publish their cached position.
             if (Game.History) entity[GameTag.ZONE_POSITION] = entity.ZonePosition + 1;
@@ -131,7 +134,7 @@ namespace SabberStoneCore.Model.Zones
 
 		public override void Add(Spell entity, int zonePosition = -1)
 		{
-            if (entity.IsAura || Actions.ObjectiveRules.IsObjective(entity) || Actions.SigilRules.IsSigil(entity)) { MoveTo(entity, zonePosition); return; }
+            if (entity.IsAuraSigilOrObjective) { MoveTo(entity, zonePosition); return; }
 			if (entity.Card.IsQuest && QuestDefinition.TryGet(entity.Card.AssetId, out _))
             {
                 if (!Actions.QuestRules.CanInstall(Controller, entity.Card))
@@ -146,8 +149,8 @@ namespace SabberStoneCore.Model.Zones
             }
             if (entity.Card.IsQuest)
             {
-				if (Quest != null || _modernQuests?.Any(q => q.Card[(GameTag)1192] == 0) == true)
-					throw new ZoneException($"Another quest is already in play");
+				if (!Actions.QuestRules.CanInstall(Controller, entity.Card))
+					throw new ZoneException("Another quest is active or the secret area is full.");
 
 				Quest = entity;
 				RevealQuest(entity);

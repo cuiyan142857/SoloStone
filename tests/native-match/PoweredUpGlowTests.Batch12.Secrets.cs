@@ -11,11 +11,7 @@ internal static partial class PoweredUpGlowTests
     private static void RunBatch12Secrets()
     {
         Scenario("JAIL_321", (f, card, met) => {
-            if (met)
-            {
-                var coin = (SabberStoneCore.Model.Entities.Spell)SabberStoneCore.Model.Entities.Entity.FromCard(f.Player, Cards.FromId("GAME_005"));
-                SabberStoneCore.Actions.Generic.CastSpell(f.Player, f.Game, coin, null, 0);
-            }
+            if (met) f.Process(PlayCardTask.Spell(f.Player, f.Draw("GAME_005")));
         }, (f, card) => PlayCardTask.Minion(f.Player, card),
             (f, card) => f.Player.SecretZone.Count > 0);
     }

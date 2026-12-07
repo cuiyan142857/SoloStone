@@ -94,8 +94,14 @@ namespace SabberStoneCore.Tasks.SimpleTasks
 			minionSource = (Minion) Generic.ChangeEntity(controller, minionSource, minionTarget.Card, true, minionTarget, intercept: false);
 
 			minionTarget.CopyInternalAttributes(minionSource);
-            if (preserveBoardState) minionSource.NumAttacksThisTurn = attacks;
+            // Attacks are spent by the destination entity and do not transfer with the copied form.
+            minionSource.NumAttacksThisTurn = attacks;
             DeathContextRules.CopyShield(minionTarget, minionSource);
+            var enrage = minionTarget.OngoingEffect as EnrageEffect;
+            // Copied stats already include the bonus. The destination aura applies it from copied damage.
+            if (enrage?.HasRealizedSelfBonus == true)
+                foreach (var effect in enrage.EnchantmentCard.Power.Enchant.Effects)
+                    effect.RemoveFrom(minionSource);
 
 			//Trigger trigger = minionTarget.ActivatedTrigger;
 			IAura aura = minionTarget.OngoingEffect;
@@ -107,8 +113,14 @@ namespace SabberStoneCore.Tasks.SimpleTasks
 			if (minionTarget.AppliedEnchantments != null)
 				foreach (Enchantment e in minionTarget.AppliedEnchantments)
 				{
-					if (DormantRules.IsHelper(e) || preserveBoardState && Generic.AuraAttachment(e.Creator?.OngoingEffect, e.Card)) continue;
-					Enchantment instance = Enchantment.CopyAttachment(in controller, preserveBoardState ? e.Creator : minionSource, minionSource, e);
+					if (DormantRules.IsHelper(e) || enrage?.OwnsAttachment(e) == true ||
+                        preserveBoardState && Generic.AuraAttachment(e.Creator?.OngoingEffect, e.Card)) continue;
+                    // The destruction trigger keeps the spell caster's turn and acts on the copied minion.
+                    bool scheduledDestruction = (e.Card.Id == "DREAM_05e" || e.Card.Id == "VAN_DREAM_05e" ||
+                        e.Card.Id == "EX1_316e" || e.Card.Id == "VAN_EX1_316e") && e.ActivatedTrigger?.IsActive == true;
+                    Controller attachmentController = scheduledDestruction ? e.Controller : controller;
+					Enchantment instance = Enchantment.CopyAttachment(in attachmentController,
+                        scheduledDestruction || preserveBoardState ? e.Creator : minionSource, minionSource, e);
 					if (preserveBoardState ? e.NativeTags.ContainsKey(GameTag.TAG_SCRIPT_DATA_NUM_1) : e[GameTag.TAG_SCRIPT_DATA_NUM_1] > 0)
 					{
 						instance[GameTag.TAG_SCRIPT_DATA_NUM_1] = e[GameTag.TAG_SCRIPT_DATA_NUM_1];
@@ -117,9 +129,8 @@ namespace SabberStoneCore.Tasks.SimpleTasks
 					}
 					instance.CapturedCard = e.CapturedCard;
 					PayloadRules.CopyState(e, instance);
-					if (e.Card.Id == "TIME_024e2") instance.Power.Trigger.Activate(instance);
-					// Copied stats are already realized; Soulrest still needs its death/zone triggers.
-					if (e.Card.Id == "DINO_417e") instance.Power.Trigger.Activate(instance);
+					if (scheduledDestruction || e.Card.Id == "TIME_024e2" || e.Card.Id == "DINO_417e")
+                        instance.Power.Trigger.Activate(instance);
 					if (e.IsOneTurnActive)
 						game.OneTurnEffectEnchantments.Add(instance);
 				}
@@ -135,9 +146,6 @@ namespace SabberStoneCore.Tasks.SimpleTasks
                 CostRules.CopyMemory(minionTarget, minionSource);
                 DarkGifts.CopyKeywords(minionTarget, minionSource);
                 BonusEffects.CopyState(minionTarget, minionSource);
-                // The new form's aura will realize its own Enrage from copied damage.
-                if (minionTarget.OngoingEffect is EnrageEffect enrage && enrage.Type == AuraType.SELF && minionTarget.Damage > 0)
-                    foreach (var effect in enrage.EnchantmentCard.Power.Enchant.Effects) effect.RemoveFrom(minionSource);
                 game.OneTurnEffects.RemoveAll(effect => effect.entityId == minionSource.Id);
                 foreach (var effect in game.OneTurnEffects.ToArray())
                     if (effect.entityId == minionTarget.Id) game.OneTurnEffects.Add((minionSource.Id, effect.effect));
@@ -174,12 +182,17 @@ namespace SabberStoneCore.Tasks.SimpleTasks
 			//}
 
 			if (minionTarget.HasCharge)
-				minionSource.IsExhausted = false;
+				minionSource.IsExhausted = attacks >= CombatRules.AttackLimit(minionSource);
 			else if (minionTarget.IsRush)
 			{
 				minionSource.AttackableByRush = true;
 				game.RushMinions.Add(minionSource.Id);
 			}
+
+            // CopyInternalAttributes bypasses the setter. Queue a normal damage wound so the
+            // death check considers the destination's auras before removing a copy at zero Health.
+            if (minionSource.Health <= 0)
+                minionSource.Damage = minionTarget.Damage;
 
 			if (_addToStack)
 				stack.Playables = new IPlayable[] {minionSource};

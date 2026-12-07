@@ -17,11 +17,17 @@ internal static partial class PoweredUpGlowTests
     private static readonly Dictionary<string, EntityDef> B18NativeDefinitions = new Dictionary<string, EntityDef>();
     private static bool B18Definition(CollectionDeckSlot __instance, ref EntityDef __result)
     { __result = B18NativeDefinitions[__instance.CardID]; return false; }
+    private static bool B18InsertVariant(CollectionDeck __instance, string __0, TAG_PREMIUM __1, int __2, bool __3, int __4, ref CollectionDeckSlot __result)
+    {
+        Check(__2 == 0, "offline add uses the default premium variant");
+        return B18Insert(__instance, __0, __1, __3, __4, ref __result);
+    }
+
     private static bool B18Insert(CollectionDeck __instance, string __0, TAG_PREMIUM __1, bool __2, int __3, ref CollectionDeckSlot __result)
     {
         // Unity's sorter references a stripped Logger type. Preserve the native ownership argument and real InsertSlot.
         var slot = new CollectionDeckSlot { CardID = __0, Owned = __2 };
-        slot.SetCount(__3, __1);
+        slot.SetSlotCount(__3, __1);
         bool inserted = (bool)AccessTools.Method(typeof(CollectionDeck), "InsertSlot").Invoke(__instance,
             new object[] { __instance.GetSlots().Count, slot });
         __result = inserted ? slot : null;
@@ -62,13 +68,14 @@ internal static partial class PoweredUpGlowTests
                 definition.SetCardId(id);
                 foreach (var tag in Cards.FromId(id).Tags) definition.SetTag((int)tag.Key, tag.Value);
                 B18NativeDefinitions.Add(id, definition);
-                Check(!side.CanCardBeAddedAsOwned(id, TAG_PREMIUM.NORMAL), "native collection has no owned/trial copy: " + id);
+                Check(!side.CanAddOwnedCard(id, TAG_PREMIUM.NORMAL), "native collection has no owned/trial copy: " + id);
             }
             // Replace Unity definition/localization and DBF services, keeping native add/slot/ownership/validation code real.
             void Patch(Type type, string target, string prefix) => harmony.Patch(AccessTools.Method(type, target),
                 prefix: new HarmonyMethod(typeof(PoweredUpGlowTests), prefix));
             Patch(typeof(CollectionDeckSlot), "GetEntityDef", nameof(B18Definition));
-            Patch(typeof(CollectionDeck), "InsertSlotWithCard", nameof(B18Insert));
+            Patch(typeof(CollectionDeck), "InsertSlotWithCard", AccessTools.Method(typeof(CollectionDeck), "InsertSlotWithCard").GetParameters().Length == 5
+                ? nameof(B18InsertVariant) : nameof(B18Insert));
             Patch(typeof(GameUtils), "IsCardCollectible", nameof(B18Collectible));
             Patch(typeof(GameUtils), "IsBanned", nameof(B18NoBans));
             harmony.Patch(AccessTools.Method(typeof(GameUtils), "IsWildCard", new[] { typeof(string) }),
@@ -95,12 +102,12 @@ internal static partial class PoweredUpGlowTests
             NativeUIProbe.active = true;
             foreach (string id in ids)
             {
-                Check(!side.CanCardBeAddedAsOwned(id, TAG_PREMIUM.NORMAL), "active context keeps native contraband ownership: " + id);
-                Check(side.AddCard(id, TAG_PREMIUM.NORMAL, true, B18NativeDefinitions[id]), "native unowned add fixture");
+                Check(!side.CanAddOwnedCard(id, TAG_PREMIUM.NORMAL), "active context keeps native contraband ownership: " + id);
+                Check(side.AddDeckCard(id, TAG_PREMIUM.NORMAL, true, B18NativeDefinitions[id]), "native unowned add fixture");
             }
             Check(side.GetSlots().All(slot => !slot.Owned) && main.GetInvalidSideboardCardCount(null) == 3,
                 "real native add constructs three unowned invalid contraband slots");
-            Check(!side.CanCardBeAddedAsOwned(ids[0], TAG_PREMIUM.GOLDEN), "no virtual premium ownership");
+            Check(!side.CanAddOwnedCard(ids[0], TAG_PREMIUM.GOLDEN), "no virtual premium ownership");
             var persisted = NativeUIProbe.CommitLocalDraft(profile, main, B18Deck(saved, Array.Empty<string>()));
             Check(persisted.Sideboards.Single().Cards.OrderBy(id => id).SequenceEqual(ids)
                 && ids.All(id => !profile.Collection.TryGetValue(id, out int count) || count == 0), "draft save keeps unowned choices without granting collection copies");

@@ -133,6 +133,34 @@ internal static partial class Program
         Check(scenario.HumanHand.SequenceEqual(new[] { "CORE_EX1_323" }), "collectible hero card can be staged in hand");
     }
 
+    // Dungeon Run's Giant Rat deck (data/runs/loot-v1.json, from https://hearthstone.wiki.gg/wiki/Giant_Rat_(boss)).
+    internal const string GiantRatDeck = "EX1_549,DS1_175,CS2_237,EX1_537,CS2_171,CS2_169,EX1_076,CS2_120,CS2_203,CS2_201";
+
+    private static void NpcDeckScenario()
+    {
+        var scenario = DebugScenario.Parse("npcHero=LOOTA_BOSS_18h\nnpcDeck=" + GiantRatDeck + "\nmissionId=2663\n");
+        Check(scenario.NpcDeck.SequenceEqual(GiantRatDeck.Split(',')) && scenario.NpcHero == "LOOTA_BOSS_18h" && scenario.MissionId == 2663,
+            "npcDeck keeps the whole boss deck in its order, beside npcHero and missionId");
+        var again = DebugScenario.Parse(scenario.Canonical());
+        Check(again.Canonical() == scenario.Canonical() && again.NpcDeck.SequenceEqual(scenario.NpcDeck),
+            "npcDeck prints and parses back identically (Replay re-parses the canonical text)");
+        Check(DebugScenario.Parse("npcDeck=CS2_182").NpcDeck.Count == 1, "a one-card boss deck is allowed");
+        Check(DebugScenario.Parse("humanSeat=first").NpcDeck.Count == 0, "no npcDeck keeps the ladder deck");
+        RejectsScenario("npcDeck=" + string.Join(",", Enumerable.Repeat("CS2_182", DebugScenario.MaxDeck + 1)), "more than MaxDeck cards");
+        RejectsScenario("npcDeck=HERO_08", "a hero portrait is not a deck card");
+        RejectsScenario("npcDeck=CS2_182,,CS2_182", "an empty card id");
+        RejectsScenario("npcDeck=CS2_182", "a card the client cannot draw", id => id != "CS2_182");
+
+        // The boss keys stage an encounter, as a run mode's boss fight does; without them there is none.
+        EncounterSpec encounter = scenario.Encounter;
+        Check(encounter != null && encounter.NpcHero == "LOOTA_BOSS_18h" && encounter.ReplacesNpcDeck
+            && encounter.NpcDeck.SequenceEqual(GiantRatDeck.Split(',')) && encounter.IsMission && encounter.MissionId == 2663
+            && !encounter.ReplacesPlayerDeck && encounter.NpcCoin && encounter.FirstPlayer == null,
+            "npcHero, npcDeck and missionId become an encounter that changes nothing else");
+        Check(DebugScenario.Parse("missionId=2663").Encounter?.ReplacesNpcDeck == false, "missionId alone is an encounter without a deck");
+        Check(DebugScenario.Parse("humanSeat=first").Encounter == null, "a scenario without boss keys stages no encounter");
+    }
+
     private static Game CorpseScenarioGame(CardClass human = CardClass.DEATHKNIGHT,
         CardClass npc = CardClass.DEATHKNIGHT, bool enabled = true)
     {
@@ -219,11 +247,10 @@ internal static partial class Program
             Check(DebugScenario.Read(path, log.Add, null, RunA, true) == null && log.Count == 0, "missing file is no scenario");
             File.WriteAllText(path, "runId=" + RunA + "\nnpcDeckTop=EDR_260t\nnpcMana=10\n");
             var scenario = DebugScenario.Read(path, log.Add, null, RunA, true);
-            Check(scenario != null && File.Exists(path) && log.Any(line => line.StartsWith("DEBUG_SCENARIO armed")),
-                "armed scenario keeps its file until consumed");
+            Check(scenario != null && !File.Exists(path) && log.Any(line => line.StartsWith("DEBUG_SCENARIO armed")),
+                "reading claims and retires the armed scenario");
             Check(DebugScenario.LastOutcome.Status == "armed" && DebugScenario.LastOutcome.RunId == RunA
                 && DebugScenario.LastOutcome.Detail.Contains("npcDeckTop=EDR_260t"), "armed outcome is visible to tools and launch-bound");
-            scenario.Consume(log.Add);
             Check(!File.Exists(path) && Directory.GetFiles(root, "debug-scenario.applied-*").Length == 1
                 && DebugScenario.Read(path, log.Add, null, RunA, true) == null, "consumed file is renamed away and never applies twice");
 
@@ -265,7 +292,6 @@ internal static partial class Program
                     && log.Single().StartsWith("DEBUG_SCENARIO rejected, nothing applied"), "rejected: " + why + " -> " + string.Join("|", log));
                 Check(DebugScenario.LastOutcome.Status == "rejected" && DebugScenario.LastOutcome.RunId == runId
                     && log.Single().Contains(DebugScenario.LastOutcome.Detail), "rejection reason and run id exposed: " + why);
-                Thread.Sleep(5);   // distinct retired names
             }
             Rejected("runId=" + RunA + "\nnpcDeckTop=EDR_260t\nnpcMana=99\n", RunA, true, "invalid content", true);
             Rejected("npcMana=99\nrunId=" + RunA, RunA, true, "binding after invalid content", true);
@@ -279,6 +305,30 @@ internal static partial class Program
             Rejected("runId=" + RunA + "\nnpcDeckTop=EDR_260t\n", RunA, false, "test control is off");
             Rejected("runId=" + RunA + "\nnpcDeckTop=EDR_260t\n", null, true, "this launch has no run id");
             Check(log.Single().Contains("run id") , "no-run-id reason is logged");
+
+            // A writer can publish the next file while the claimed file is being parsed.
+            foreach (bool valid in new[] { true, false })
+            {
+                string replacement = "runId=" + RunA + "\nnpcMana=5\n";
+                File.WriteAllText(path, "runId=" + RunA + "\nnpcHand=CS2_182\n");
+                bool refused = false;
+                try
+                {
+                    DebugScenario.Read(path, null, _ => {
+                        Check(!File.Exists(path) && Directory.GetFiles(root, "debug-scenario.claimed-*").Length == 1,
+                            "file is claimed before card validation");
+                        File.WriteAllText(path, replacement);
+                        return valid;
+                    }, RunA, true);
+                }
+                catch (InvalidOperationException failure) when (failure.Message.StartsWith("Debug scenario refused: "))
+                { refused = true; }
+                Check(refused != valid && File.ReadAllText(path) == replacement
+                    && Directory.GetFiles(root, "debug-scenario.claimed-*").Length == 0,
+                    "retiring the claimed scenario preserves the next file on success or rejection");
+                Check(DebugScenario.Read(path, null, null, RunA, true)?.NpcMana == 5,
+                    "the replacement remains available to the next launch");
+            }
 
             // Boot: a file left by an earlier launch is deleted, never rejected into a match.
             File.WriteAllText(path, "runId=" + RunB + "\nnpcMana=5\n");

@@ -13,7 +13,7 @@ namespace SabberStoneCore.CardSets.Client.Sets
         {
             card.Implemented = true; card.ExcludeFromLegacyRandomPools = true;
             var fan = new CustomTask((g,c,s,t,stack) => {
-                var spell = Entity.FromCard(c, Cards.FromId("EX1_129"), creator: s);
+                var spell = Entity.FromCard(c, Cards.FromId("CORE_EX1_129"), creator: s);
                 new EffectContext(g,c.Id,s.Id,stack: stack).CastSpell(spell.Id, HistoryCastKind.Effect);
             });
             card.Power = new Power { PowerTask = fan, ComboTask = fan, DeathrattleTask = fan };

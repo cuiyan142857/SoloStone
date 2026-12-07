@@ -16,7 +16,7 @@ internal static class NativeFxTelemetry
         internal int Id;
         internal WeakReference Task, Source;
         internal string ControllerType;
-        internal string Prefab;
+        internal string Prefab, ActionBlock;
         internal int SubSpellId;
     }
     private static readonly ConditionalWeakTable<CardEffect, EffectBinding> effects = new ConditionalWeakTable<CardEffect, EffectBinding>();
@@ -201,6 +201,7 @@ internal static class NativeFxTelemetry
             string prefab = null;
             int? requested = null;
             int? subSpellId = null;
+            string actionBlock = null;
             bool? spellObserved = null, effectObserved = null;
             if (((MethodInfo)method).ReturnType == typeof(CardEffect))
             {
@@ -240,6 +241,10 @@ internal static class NativeFxTelemetry
                     source = sourceId == 0 ? null : GameState.Get()?.GetEntity(sourceId);
                     if (task != null) binding.Task = new WeakReference(task);
                     else task = binding.Task?.Target as PowerTaskList;
+#if !SOLOSTONE_RELEASE
+                    if (binding.ActionBlock == null && task != null) binding.ActionBlock = SubSpellActionBlock(task);
+#endif
+                    actionBlock = binding.ActionBlock;
                     binding.Source = new WeakReference(source);
                     subSpellId = binding.SubSpellId;
                     spell = subSpellInstance.GetValue(nativeInstance);
@@ -270,11 +275,12 @@ internal static class NativeFxTelemetry
                 controllerType = controllerType ?? spellBinding.ControllerType;
                 task = task ?? spellBinding.Task?.Target as PowerTaskList;
                 source = source ?? spellBinding.Source?.Target as Entity;
+                actionBlock = actionBlock ?? spellBinding.ActionBlock;
             }
             if (spell != null && (UnityEngine.Object)spell == null) { spell = null; spellObserved = false; }
             bool? outcome = result is bool success ? (bool?)success : null;
             Write(task, source, controllerType, method.DeclaringType.Name + "." + method.Name, effect, effectObserved,
-                spell, spellObserved, prefab, requested, exception == null ? outcome : null, exception, flag, control, subSpellId, exception == null && method.DeclaringType == typeof(Spell) && method.Name == "ChangeStateImpl" ? args[0]?.ToString() : null);
+                spell, spellObserved, prefab, requested, exception == null ? outcome : null, exception, flag, control, subSpellId, exception == null && method.DeclaringType == typeof(Spell) && method.Name == "ChangeStateImpl" ? args[0]?.ToString() : null, actionBlock);
         }
         catch (Exception error)
         {
@@ -283,9 +289,36 @@ internal static class NativeFxTelemetry
         }
     }
 
+#if !SOLOSTONE_RELEASE
+    // A sub-spell can emanate from a hero inside a synthetic child block (for example Shatter).
+    // Keep the nearest card action, so a nested action of another card keeps its own identity.
+    private static string SubSpellActionBlock(PowerTaskList task)
+    {
+        task = task.GetSubSpellOrigin() ?? task;
+        for (var scope = task.GetOrigin() ?? task; scope != null; scope = scope.GetParent())
+        {
+            var block = scope.GetBlockStart();
+            if (block?.Entities == null) continue;
+            var kind = scope.GetBlockType();
+            if (kind != PegasusGame.HistoryBlock.Type.PLAY && kind != PegasusGame.HistoryBlock.Type.POWER
+                && kind != PegasusGame.HistoryBlock.Type.TRIGGER) continue;
+            var actions = new List<string>();
+            for (int i = 0; i < block.Entities.Count; i++)
+            {
+                int id = block.Entities[i];
+                string card = i < (block.EffectCardId?.Count ?? 0) ? block.EffectCardId[i] : null;
+                if (string.IsNullOrEmpty(card)) card = GameState.Get()?.GetEntity(id)?.GetCardId();
+                if (!string.IsNullOrEmpty(card)) actions.Add(kind + ":" + id + ":" + card);
+            }
+            if (actions.Count != 0) return string.Join(",", actions);
+        }
+        return null;
+    }
+#endif
+
     private static void Write(PowerTaskList task, Entity source, string controllerType, string stage,
         CardEffect effect, bool? effectPresent, object spell, bool? spellPresent, string prefab, int? requested,
-        bool? result, Exception error, bool flag, bool control, int? subSpellId = null, string reachedState = null)
+        bool? result, Exception error, bool flag, bool control, int? subSpellId = null, string reachedState = null, string actionBlock = null)
     {
         var block = task?.GetBlockStart();
         // Multi-source triggers need a row per entity, including an ID whose entity no longer exists.
@@ -308,7 +341,7 @@ internal static class NativeFxTelemetry
                 EffectIndex = block?.EffectIndex, SubOption = block?.SubOption, TriggerKeyword = block?.TriggerKeyword, Controller = owner,
                 Side = owner == null ? null : owner == friendly?.GetPlayerId() ? "friendly" : owner == opponent?.GetPlayerId() ? "opponent" : "other",
                 ControllerType = controllerType, EffectPresent = effectPresent, SpellPresent = spellPresent,
-                SubSpellId = subSpellId,
+                SubSpellId = subSpellId, ActionBlock = actionBlock,
                 EffectId = effect == null ? (int?)null : effects.GetValue(effect, _ => new EffectBinding { Id = ++effectSequence }).Id,
                 Prefab = prefab, SpellId = spell == null ? (int?)null : ((UnityEngine.Object)spell).GetInstanceID(),
                 SpellName = spell == null ? null : ((UnityEngine.Object)spell).name,

@@ -1,3 +1,5 @@
+global using SceneMgr = NativeMatchmakingBoundary.SceneMgr;
+
 // Test only the adapter's effects; pinned native signatures are checked in Program.cs.
 internal static class NativeHomeTests
 {
@@ -290,6 +292,14 @@ internal static class NativeHomeTests
         drawerParent.Children.Add(journalSlot);
         foreach (var slot in new[] { feats.m_StoreButton.transform.parent, feats.m_OpenPacksButton.transform.parent, feats.m_CollectionButton.transform.parent })
             slot.parent = drawerParent;
+        SceneMgr.Get().FirePreLoad(SceneMgr.Mode.TOURNAMENT);
+        try
+        {
+            NativeHomeUI.HideJournalLabels(feats, null);
+            Check(featsTemplate.IsDesiredHidden && !featsWidget.Events.Contains("ENABLE_INTERACTION"),
+                "refreshing the Journal label off Hub leaves its widget hidden");
+        }
+        finally { SceneMgr.Get().FirePreLoad(SceneMgr.Mode.HUB); }
         NativeHomeUI.HideJournalLabels(feats, null);
         Check(featsLabel.gameObject.activeSelf && featsLabel.Text == "Feats" && featsStore.Text == "Store" && !featsWidget.Hidden,
             "healthy Feats keeps the Journal slot visible and labels it Feats");
@@ -314,10 +324,34 @@ internal static class NativeHomeTests
             && fJournal.position.y == 2, "four drawer slots (Store, Feats, Packs, Collection) centre at native spacing");
         var iconOffset = feats.m_StoreButton.transform.position - fStore.position;
         Check(featsWidget.transform.position == fJournal.position + iconOffset
-            && featsWidget.transform.localScale == UnityEngine.Vector3.one * NativeHomeUI.FeatsIconScale,
-            "the parked Journal widget sits in its slot at the Store icon offset and Feats icon scale");
+            && featsWidget.transform.localScale == UnityEngine.Vector3.one * 1.25f,
+            "PC/Tablet places the Journal widget at the Store icon offset with scale 1.25");
         NativeHomeUI.RefreshDrawer(feats, 0);
         Check(fStore.position.x == -12 && fJournal.position.x == -8, "four-slot centring is idempotent");
+        UniversalInputManager.UsePhoneUI = true;
+        try
+        {
+            NativeHomeUI.RefreshDrawer(feats, 0);
+            Check(featsWidget.transform.localScale == UnityEngine.Vector3.one * 0.7f,
+                "Phone drawer refresh applies Feats icon scale 0.7");
+        }
+        finally { UniversalInputManager.UsePhoneUI = false; }
+        int eventsBeforeClose = featsWidget.Events.Count;
+        foreach (var state in new[] { Box.State.LOADING, Box.State.OPEN })
+        {
+            feats.CurrentState = state;
+            fJournal.position += new UnityEngine.Vector3(0, -1, 0);
+            NativeHomeUI.SyncJournalPosition(feats);
+            Check(NativeHomeUI.DrawerFeatsPresent(feats) && !NativeHomeUI.DrawerFeatsVisible(feats)
+                && featsWidget.transform.position == fJournal.position + iconOffset && !featsWidget.Hidden,
+                "Feats follows the sliding drawer during " + state);
+        }
+        featsWidget.Hide();
+        NativeHomeUI.HideJournalLabels(feats, null);
+        Check(featsWidget.Hidden && featsWidget.Events.Count == eventsBeforeClose,
+            "OPEN while still in HUB cannot re-show or re-enable Feats");
+        drawerParent.gameObject.SetActive(false);
+        Check(!NativeHomeUI.DrawerFeatsPresent(feats), "Feats disappears with the drawer hierarchy");
         NativeAchievements.HomeJournalReady = false;
         Console.WriteLine("PASS native home disabled modes, tooltip, decorative plate, drawer labels, spacing and pack badge adapter");
     }
@@ -330,6 +364,10 @@ internal sealed class BoxDrawer : UnityEngine.Component
     public UnityEngine.Renderer GetDrawerMesh() => Mesh;
 }
 internal enum UIEventType { PRESS, RELEASE, ROLLOVER, ROLLOUT }
+internal static class UniversalInputManager
+{
+    public static bool UsePhoneUI;
+}
 // Feats needs the Unity client; this double carries the drawer flag and label NativeHomeUI reads.
 internal static class NativeAchievements
 {
@@ -384,7 +422,10 @@ internal sealed class Box : UnityEngine.Component
     public override UnityEngine.Component[] GetComponentsInChildren(Type type, bool includeInactive) =>
         Texts.Where(t => type.IsAssignableFrom(t.GetType())).Cast<UnityEngine.Component>().Concat(base.GetComponentsInChildren(type, includeInactive)).ToArray();
     public void SetBoxButtonInteractions(bool enabled, BoxMenuButton button, bool updateText = false) => button.DisabledVisual = !enabled;
-    public bool IsInStateWithButtons() => true;
+    public enum State { HUB_WITH_DRAWER, LOADING, OPEN }
+    public State CurrentState = State.HUB_WITH_DRAWER;
+    public State GetState() => CurrentState;
+    public bool IsInStateWithButtons() => CurrentState != State.LOADING;
 }
 namespace UnityEngine
 {
@@ -392,6 +433,7 @@ namespace UnityEngine
     {
         public float x, y, z;
         public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
+        public static Vector3 zero => default;
         public static Vector3 one => new Vector3(1, 1, 1);
         public float sqrMagnitude => x * x + y * y + z * z;
         public float magnitude => MathF.Sqrt(sqrMagnitude);

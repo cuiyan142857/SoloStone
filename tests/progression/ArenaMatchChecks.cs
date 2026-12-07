@@ -89,6 +89,7 @@ internal static class ArenaMatchChecks
             var ladder = profile.Ladder; double casual = profile.CasualRating; int ranked = profile.RankedMatchCount;
             var pending = Start(profile);
             var done = profile.Settle(pending.Id, row.Item1, 9, row.Item2, null, 1300);
+            Check(profile.DeckStatsFor(pending.Deck).Games == 0, "Arena settlement is not a ranked deck result");
             string label = row.Item1 + (row.Item2 ? " conceded" : "");
             Check(done.Mode == ArenaRules.Mode && done.Gold == 0 && done.BonusGold == 0 && !done.PackReward && done.DustReward == 0
                 && done.RivalGold == 0 && done.Ladder == null && done.Casual == null && (done.TierRewards?.Count ?? 0) == 0

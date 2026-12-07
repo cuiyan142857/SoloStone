@@ -289,14 +289,14 @@ internal sealed class NativeCosmeticCheck : MonoBehaviour
         foreach (var premium in def.m_AlwaysRenderGoldenPortrait
             ? new[] { TAG_PREMIUM.NORMAL, TAG_PREMIUM.GOLDEN } : new[] { TAG_PREMIUM.NORMAL })
         {
-            string texturePath = def.GetPortraitTexturePath(premium, true, out _);
+            string texturePath = def.PortraitTexturePath(premium);
             if (!string.IsNullOrWhiteSpace(texturePath))
             {
                 var preload = Asset<Texture>(texturePath, value => { });
                 while (preload.MoveNext()) yield return null;
             }
             else if (!legendary) throw new InvalidOperationException("CardDef has no " + premium + " portrait texture path and no legendary model");
-            string materialPath = def.GetPortraitMaterialPath(premium);
+            string materialPath = def.PortraitMaterialPath(premium);
             if (!string.IsNullOrWhiteSpace(materialPath))
             {
                 var preload = Asset<Material>(materialPath, value => { });

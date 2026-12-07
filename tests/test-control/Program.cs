@@ -2,6 +2,16 @@ using MiniJSON;
 using UnityEngine;
 
 NativeTestControl.CheckBoardTrace();
+NativeTestControl.CheckSandboxStageProtocol();
+
+foreach (string command in new[] { "emote", "npc-emote" })
+{
+    var sorry = TestControlProtocol.Parse("{\"v\":1,\"id\":\"sorry\",\"cmd\":\"" + command
+        + "\",\"matchId\":\"m\",\"emote\":\"SORRY\"}");
+    if (!sorry.Mutation || sorry.Text("emote") != "SORRY") throw new Exception(command + " must accept SORRY");
+}
+Console.WriteLine("PASS lab SORRY emote requests (2/2)");
+
 
 internal sealed partial class NativeTestControl
 {

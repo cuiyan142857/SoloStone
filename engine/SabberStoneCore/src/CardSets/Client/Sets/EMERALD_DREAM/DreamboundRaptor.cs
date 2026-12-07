@@ -18,7 +18,7 @@ namespace SabberStoneCore.CardSets.Client.Sets
             card.Power = new Power { Trigger = new Trigger(TriggerType.AFTER_PLAY_MINION) {
                 TriggerSource = TriggerSource.FRIENDLY,
                 SingleTask = new CustomTask((g,c,s,t,stack) => {
-                    if (t is Minion target && target.Zone == c.BoardZone && !target.IsDead && !target.Untouchable)
+                    if (t is Minion target && target.Id != s.Id && target.Zone == c.BoardZone && !target.IsDead && !target.Untouchable)
                         BonusEffects.GiveRandom(target, (IPlayable)s, 1);
                 })
             } };

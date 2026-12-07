@@ -32,7 +32,7 @@ internal static class CoinSkinTests
         var match = new NativeMatch((id, packet) => packets.Add(packet), "mage", "warrior", 7);
         typeof(NativeMatch).GetProperty("Game").SetValue(match, game);
         Set(match, "cosmeticCoin", 5); Set(match, "cosmeticCoinCardId", "BAR_COIN3");
-        typeof(NativeMatch).GetMethod("IdentifyStartingCoin", Private).Invoke(match, null);
+        typeof(NativeMatch).GetMethod("IdentifyStartingCoin", Private).Invoke(match, new object[] { false, false });
         var second = game.FirstPlayer.Opponent;
         var coin = second.HandZone.Single(card => card.Card.Id == "GAME_005");
         string expected = startPlayer == 2 ? "BAR_COIN3" : "GAME_005";

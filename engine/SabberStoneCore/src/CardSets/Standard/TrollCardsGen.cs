@@ -181,7 +181,7 @@ namespace SabberStoneCore.CardSets.Standard
 			// - ELITE = 1
 			// - CHOOSE_ONE = 1
 			// --------------------------------------------------------
-			cards.Add("TRL_343", new CardDef());
+			cards.Add("TRL_343", new CardDef(new Power { PowerTask = new TransformTask("TRL_343et1", EntityType.SOURCE) }));
 
 			// ------------------------------------------ SPELL - DRUID
 			// [TRL_243] Pounce - COST:0
@@ -304,7 +304,7 @@ namespace SabberStoneCore.CardSets.Standard
 			// - ELITE = 1
 			// - TAUNT = 1
 			// --------------------------------------------------------
-			cards.Add("TRL_343at1", new CardDef());
+			cards.Add("TRL_343at1", new CardDef(new Power { PowerTask = new TransformTask("TRL_343at2", EntityType.SOURCE) }));
 
 			// ----------------------------------------- MINION - DRUID
 			// [TRL_343at2] Wardruid Loti (*) - COST:3 [ATK:1/HP:6]
@@ -327,7 +327,7 @@ namespace SabberStoneCore.CardSets.Standard
 			// - ELITE = 1
 			// - RUSH = 1
 			// --------------------------------------------------------
-			cards.Add("TRL_343bt1", new CardDef());
+			cards.Add("TRL_343bt1", new CardDef(new Power { PowerTask = new TransformTask("TRL_343bt2", EntityType.SOURCE) }));
 
 			// ----------------------------------------- MINION - DRUID
 			// [TRL_343bt2] Wardruid Loti (*) - COST:3 [ATK:4/HP:2]
@@ -350,7 +350,7 @@ namespace SabberStoneCore.CardSets.Standard
 			// - ELITE = 1
 			// - SPELLPOWER = 1
 			// --------------------------------------------------------
-			cards.Add("TRL_343ct1", new CardDef());
+			cards.Add("TRL_343ct1", new CardDef(new Power { PowerTask = new TransformTask("TRL_343ct2", EntityType.SOURCE) }));
 
 			// ----------------------------------------- MINION - DRUID
 			// [TRL_343ct2] Wardruid Loti (*) - COST:3 [ATK:1/HP:4]
@@ -371,7 +371,7 @@ namespace SabberStoneCore.CardSets.Standard
 			// - STEALTH = 1
 			// - POISONOUS = 1
 			// --------------------------------------------------------
-			cards.Add("TRL_343dt1", new CardDef());
+			cards.Add("TRL_343dt1", new CardDef(new Power { PowerTask = new TransformTask("TRL_343dt2", EntityType.SOURCE) }));
 
 			// ----------------------------------------- MINION - DRUID
 			// [TRL_343dt2] Wardruid Loti (*) - COST:3 [ATK:1/HP:2]
@@ -577,8 +577,8 @@ namespace SabberStoneCore.CardSets.Standard
 			// --------------------------------------------------------
 			cards.Add("TRL_566", new CardDef(new Dictionary<PlayReq, int>() {{PlayReq.REQ_FRIENDLY_MINION_OF_RACE_DIED_THIS_TURN,20},{PlayReq.REQ_NUM_MINION_SLOTS,1}}, new Power
 			{
-				PowerTask = ComplexTask.SummonAllFriendlyDiedThisTurn(SelfCondition.IsRace(Race.BEAST))
-			}));
+				PowerTask = ComplexTask.SummonAllFriendlyDiedThisTurn(Race.BEAST)
+			}) { Configure = card => card.ConsumesHistory = true });
 			// ---------------------------------------- WEAPON - HUNTER
 			// [TRL_111] Headhunter's Hatchet - COST:2 [ATK:2/HP:0]
 			// - Set: troll, Rarity: common
@@ -2823,19 +2823,15 @@ namespace SabberStoneCore.CardSets.Standard
 			// --------------------------------------------------------
 			cards.Add("TRL_537", new CardDef(new Power
 			{
-				PowerTask = ComplexTask.Create(
-					new IncludeTask(EntityType.GRAVEYARD),
-					new FilterStackTask(SelfCondition.IsDeathrattleCard, SelfCondition.IsDead),
-					new RandomTask(3, EntityType.STACK),
-					new CustomTask((g, c, s, t, stack) =>
-					{
-						Card eCard = Cards.FromId("TRL_537e");
-						IPlayable source = (IPlayable)s;
-
-						for (int i = 0; i < stack.Playables.Count; i++)
-							Generic.AddEnchantmentBlock(g, eCard, source, s, 0, 0, stack.Playables[i].Id);
-					}))
-			}));
+				PowerTask = new CustomTask((g, c, s, t, stack) =>
+                {
+                    Card enchantment = Cards.FromId("TRL_537e");
+                    foreach (var death in ComplexTask.PickDeathrattles(c, 3,
+                        death => death.Definition.ReadDefinition().Power?.DeathrattleTask != null))
+                        Generic.AddEnchantmentBlock(g, enchantment, (IPlayable)s, s, 0, 0,
+                            capturedCard: death.Definition.ReadDefinition());
+                })
+			}) { Configure = card => card.ConsumesHistory = true });
 
 			// --------------------------------------- MINION - NEUTRAL
 			// [TRL_541] Hakkar, the Soulflayer - COST:10 [ATK:9/HP:6]

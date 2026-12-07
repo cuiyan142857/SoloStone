@@ -39,6 +39,27 @@ runner prints what is missing and skips. Commands, requirements and numbers are 
 - **Match flow** (`CoinFlipTests.cs`, `StartUniverseTests.cs`, `ResultSettlementTests.cs`, `PlayerTurnTimerTests.cs`,
   cosmetics and recipe-editor tests, and others). Start, coin flip, turn timer, concede and result settlement.
 
+## Choice admission
+
+The `--admission-only` slice includes `--choice-admission-only`. Every legal Choose One branch
+must have its own visible, parent-linked actor. Its native sub-option and target list must resolve
+to the same engine tasks at the published input packet. The sweep submits each branch of every
+implemented Choose One card or hero power in a fresh match. It also checks both effects of Kun and swaps a different Choose One
+card into Kun in hand to catch stale branch actors.
+
+For GENERAL choices, each advertised pick must map back to one engine pick and have a named client
+actor before input. The fixtures click each Discover and Assemble offer, including Thaw From Ice's
+single Archmage Kalec preview and Lane 3's two Archmage Antonidas previews. The pinned Assemble
+display requires four cards. Smaller prompts use the ordinary picker with component text intact. Ordinary Discover delivers its chosen actor into hand.
+Assemble conceals both sets of previews and resumes with the assembled card and fresh play options.
+The engine offers up to two half replacements, so three follow-up offers cannot occur in this recipe.
+
+The `--freeze-regressions-only` slice also replays the reported Arena trade. Talanji’s Last Stand
+grants Skeletal Sidekick a Deathrattle. Trading it into Stormrook summons Ancient Pterrordax at seed
+162. Its Battlecry never opens. Hourglass Attendant attaches its buff to the held minion during End
+Turn, the NPC finishes its turn, and the player receives options. This is a reconstruction from the
+reported actions. The original Arena save and report ZIP are absent from this fixture.
+
 ## Where the fixtures come from
 
 - Games are played on the engine from seeds and decks written in the test code. `fixtures/invisible-greenwing.json` is

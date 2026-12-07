@@ -1338,7 +1338,7 @@ JAIL_311	N	not a play effect: trigger, deathrattle, aura or scaling cost	existin
 JAIL_312	N	no pre-play condition (unconditional, scaling or target-limited effect)	existing	Contraband Wands
 JAIL_313	N	no pre-play condition (unconditional, scaling or target-limited effect)	existing	Bootleg Alchemist
 JAIL_313e	N	not a hand play effect: enchantment, trigger, deathrattle or aura	existing	Bootleg
-JAIL_321	G	completed own spell cast this turn, including effect casts	existing	Tricksy Improviser
+JAIL_321	G	completed own player-played spell cast this turn	existing	Tricksy Improviser
 JAIL_326	N	no pre-play condition (unconditional, scaling or target-limited effect)	existing	Judgment
 JAIL_326e	N	not a hand play effect: enchantment, trigger, deathrattle or aura	existing	Judgment
 JAIL_328	N	not a play effect: trigger, deathrattle, aura or scaling cost	existing	Scarlet Bruiser

@@ -42,6 +42,28 @@ namespace SabberStoneCore.Model
             return qualified;
         }
 
+        private static readonly Lazy<OfflinePoolManifest> ClassicCache = new Lazy<OfflinePoolManifest>(() =>
+            new OfflinePoolManifest(Cards.All.Where(c => Cards.IsFormatLegal(c, FormatType.FT_CLASSIC)).OrderBy(c => c.AssetId).ToArray()));
+        internal static OfflinePoolManifest Classic => ClassicCache.Value;
+
+        private OfflinePoolManifest(Card[] cards)
+        {
+            if (cards.Length == 0) throw new InvalidDataException("Classic match catalog is missing.");
+            PolicyVersion = "classic-v2"; SamplingVersion = CurrentSamplingVersion;
+            NewestSetId = (int)CardSet.VANILLA; Sets = Array.AsReadOnly(new[] { "VANILLA" });
+            Standard = Array.AsReadOnly(cards.Select(c => new OfflinePoolPolicy.Member(c)).ToArray());
+            Past = Array.Empty<OfflinePoolPolicy.Member>();
+            var metadata = new StringBuilder();
+            foreach (var card in Cards.All.Where(c => Loader.ClassicMatchCatalog.Contains(c.Id)).OrderBy(c => c.AssetId))
+            {
+                Record(metadata, "card", card.Id, Number(card.AssetId));
+                foreach (var tag in card.Tags.OrderBy(t => t.Key))
+                    Record(metadata, "tag", Number((int)tag.Key), Number(tag.Value));
+            }
+            CatalogDigest = Sha256(metadata.ToString());
+            Hash = Sha256(CanonicalText());
+        }
+
         internal OfflinePoolManifest(OfflinePoolPolicy policy, string policyVersion, string samplingVersion)
         {
             PolicyVersion = policyVersion; SamplingVersion = samplingVersion;
@@ -101,7 +123,7 @@ namespace SabberStoneCore.Model
         {
             try
             {
-                var installed = Installed;
+                var installed = policyVersion == "classic-v2" ? Classic : Installed;
                 if (policyVersion != installed.PolicyVersion || manifestHash != installed.Hash)
                     throw new SerializationException("Snapshot offline pool policy/hash missing or mismatched.");
                 return installed;

@@ -1,4 +1,5 @@
 using System.Linq;
+using SabberStoneCore.Enchants;
 using SabberStoneCore.Enums;
 using SabberStoneCore.Model;
 using SabberStoneCore.Model.Entities;
@@ -83,7 +84,7 @@ namespace SabberStoneCore.Actions
                 card[PayloadRules.Stored] = 0;
                 // Publish the private destination before cost/SHOW packets, including delayed flushes.
                 card[GameTag.ZONE] = (int)Zone.HAND;
-                card.Cost = System.Math.Max(0, card.Cost - 1);
+                Effects.ReduceCost(1).ApplyTo(card);
                 Generic.AddHandPhase(controller, card);
                 if (controller.Game.History) controller.Game.PowerHistory.Add(PowerHistoryBuilder.BlockEnd());
             }

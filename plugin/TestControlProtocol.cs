@@ -227,9 +227,13 @@ internal sealed class ControlRequest
     internal bool Mutation => Command == "cancel-target" || Command == "recover-choice" || Command == "act" || Command == "end-turn" || Command == "mulligan-confirm" || Command == "concede" || Command == "choose" || Command == "press" || Command == "shop-purchase"
         || Command == "squelch" || Command == "unsquelch" || Command == "emote" || Command == "npc-emote" || Command == "npc-concede" || Command == "human-defeat" || Command == "premium-unlock-prepare" || Command == "ui-hover" || Command == "ui-unhover" || Command == "ui-escape" || Command == "choice-click" || Command == "entity-drag" || Command == "ui-drag" || Command == "ui-scroll" || Command == "open-packs" || Command == "achievement-prime" || Command == "turn-timer-debug" || Command == "spell-stall-arm"
         || Command == "craft-token-grant" || Command == "collection-jump" || Command == "gold-grant" || Command == "shop-quantity-type"
-        || Command == "clipboard-set" || Command == "collection-paste-check";
+        || Command == "clipboard-set" || Command == "collection-paste-check"
+#if !SOLOSTONE_RELEASE
+        || Command == "sandbox-stage"
+#endif
+        ;
     // Human emotes the native emote menu offers (EmoteType names); test-control plays them through the native option.
-    internal static readonly string[] HumanEmotes = { "GREETINGS", "WELL_PLAYED", "THANKS", "WOW", "OOPS", "THREATEN" };
+    internal static readonly string[] HumanEmotes = { "GREETINGS", "WELL_PLAYED", "THANKS", "WOW", "OOPS", "THREATEN", "SORRY" };
     // LocalTokenRarity names, accepted by craft-token-grant.
     internal static readonly string[] CraftTokenRarities = { "Common", "Rare", "Epic", "Legendary" };
     internal ControlRequest(JsonNode fields)
@@ -295,6 +299,13 @@ internal sealed class ControlRequest
                 break;
             case "board-trace-start": extras = "frames"; Integer("frames", 1, TestControlProtocol.BoardTraceMaxFrames); break;
             case "board-trace-read": extras = ""; break;
+#if !SOLOSTONE_RELEASE
+            case "board-props": extras = ""; break;
+            // Lab card sandbox: rebuild the live match in place around a fresh staged game (NativeMatch.SandboxStage). The
+            // scenario is DebugScenario key=value lines (plugin/Npc/DebugScenario.cs); the full grammar is parsed on the
+            // main thread against the live card db, so the wire check only bounds shape and size.
+            case "sandbox-stage": extras = "matchId scenario"; Text("matchId"); ScenarioText(); break;
+#endif
             case "entity-drag":
                 extras = "matchId optionsId entityId target position click"; Text("matchId"); Integer("optionsId", 0); Integer("entityId", 1);
                 // click: press and release on the source itself (an untargeted board location); exclusive with a destination.
@@ -424,6 +435,47 @@ internal sealed class ControlRequest
         if (string.IsNullOrWhiteSpace(id) || id.Length > 128 || id.Any(char.IsControl))
             throw new FormatException("Invalid shop ID: " + key);
     }
+#if !SOLOSTONE_RELEASE
+    // sandbox-stage's scenario body: DebugScenario key=value lines. Shape only (non-empty, bounded, one key=value per line,
+    // printable characters): the real grammar, card ids and client definitions are checked by DebugScenario.Parse in-game.
+    private const int SandboxScenarioLimit = 4096;
+
+    internal void DispatchSandboxStage(ControlOperation operation, Action<string, string, Action<string>> stage,
+        Action onCommitted, Action<string> freeze)
+    {
+        try
+        {
+            stage(Text("matchId"), Text("scenario", SandboxScenarioLimit), applied => {
+                operation.Detail["applied"] = applied;
+                operation.Detail["staged"] = true;
+                onCommitted();
+            });
+            operation.Phase = "settled";
+        }
+        catch (Exception error)
+        {
+            string reason = error.GetBaseException().Message;
+            bool committed = operation.Detail.ContainsKey("staged");
+            operation.Phase = committed ? "fault" : "rejected";
+            operation.Detail["error"] = committed ? "Committed sandbox stage delivery failed: " + reason : reason;
+            if (committed) freeze((string)operation.Detail["error"]);
+        }
+    }
+
+    private void ScenarioText()
+    {
+        string text = Text("scenario", SandboxScenarioLimit);
+        if (text.Any(ch => ch != '\n' && (char.IsControl(ch) || ch == '\0')))
+            throw new FormatException("Invalid scenario text");
+        foreach (string row in text.Split('\n'))
+        {
+            string line = row.Trim();
+            if (line.Length == 0 || line[0] == '#') continue;
+            int split = line.IndexOf('=');
+            if (split <= 0 || split == line.Length - 1) throw new FormatException("Scenario lines must be key=value");
+        }
+    }
+#endif
     internal bool Has(string key) => Fields.ContainsKey(key);
     internal string Text(string key, int maxLength = 256)
     {
@@ -659,6 +711,7 @@ internal sealed class UiElement
     // A control with a selection state (save picker rows, pace and Sandbox checkboxes): `selected` is serialized even when false.
     internal bool Selectable;
     internal long DeckId = -1;
+    internal bool Loaner;
     // The deck box's own deck, as the client holds it: `hslive decks` lists id, name and class without reading card art.
     internal string DeckName, DeckClass;
     // Normalized 1280x720 rect, top-left origin.
@@ -688,7 +741,7 @@ internal sealed class UiElement
             node.Add("hitTest", Hit ? "topmost" : "blocked");
         }
         if (StableFrames < UiRules.StableFrames && Unstable != null) node.Add("unstable", Unstable);
-        if (DeckId > 0) node.Add("deckId", DeckId);
+        if (DeckId > 0) { node.Add("deckId", DeckId); node.Add("loaner", Loaner); }
         if (DeckId > 0 && DeckName != null) node.Add("deckName", DeckName);
         if (DeckId > 0 && DeckClass != null) node.Add("deckClass", DeckClass);
         if (DeckId > 0 || Selectable || Id != null && Id.StartsWith("save.slot:", StringComparison.Ordinal)) node.Add("selected", Selected);
@@ -787,9 +840,9 @@ internal static class UiRules
         "home.store", "shop.buy", "shop.ack", "shop.back", "shop.page.close", "shop.quantity.cancel", "dialog.confirm", "dialog.cancel",
         "shop.kit.use", "shop.kit.full", // #57 deck kit question (NativeShopKitText)
         "shop.amount.more", "shop.amount.less", "shop.amount.type", // Pack quantity stepper and its count (NativeShopAmountText)
-        "shop.tab.cards", "shop.tab.decks_1", "shop.tab.decks_2", "shop.tab.skins", "shop.tab.themes", // Categories (NativeShopTabs.Ids), then their sub-tabs.
+        "shop.tab.cards", "shop.tab.decks_1", "shop.tab.decks_2", "shop.tab.classic", "shop.tab.cosmetics", // Categories (NativeShopTabs.Ids), then their sub-tabs.
         "shop.tab.packs", "shop.tab.deck_deathknight", "shop.tab.deck_demonhunter", "shop.tab.deck_druid", "shop.tab.deck_hunter", "shop.tab.deck_mage", "shop.tab.deck_paladin",
-        "shop.tab.deck_priest", "shop.tab.deck_rogue", "shop.tab.deck_shaman", "shop.tab.deck_warlock", "shop.tab.deck_warrior", "shop.tab.hero_skins", "shop.tab.card_backs",
+        "shop.tab.deck_priest", "shop.tab.deck_rogue", "shop.tab.deck_shaman", "shop.tab.deck_warlock", "shop.tab.deck_warrior", "shop.tab.classic_decks", "shop.tab.hero_skins", "shop.tab.card_backs",
         "shop.tab.coin_list", "shop.tab.pet_list", "shop.tab.board_list", "shop.tab.theme_list"
     };
     // Products: exactly the reserved local PMT ranges (packs, card backs, hero skins, recipes, decks) in canonical form.
@@ -858,10 +911,11 @@ internal static class UiRules
     internal static bool IsMatchEscape(string id) => id == GameMenuId || id == GameMenuConcedeId || NativeReportText.IsControl(id);
     // Test control only, production input never reads it: a live match may open Options to prove what it shows there. Not an
     // escape: a frozen or unresolved match still refuses these.
-    // Opening and closing Options > SoloStone Options counts too, their rows do not (ids: OptionsPanelText).
+    // Opening and closing Options > SoloStone Options and Tracker Options counts too, their rows do not (ids: OptionsPanelText).
     internal static bool IsMatchInspection(string id) => id == GameMenuOptionsId || id == OptionsDismissId || OptionsPanelNavigation.Contains(id);
     private static readonly HashSet<string> OptionsPanelNavigation = new HashSet<string> {
-        "options.solostone", "options.solostone.back", "options.solostone.done", "options.solostone.dismiss" };
+        "options.solostone", "options.solostone.back", "options.solostone.done", "options.solostone.dismiss",
+        "options.tracker", "options.tracker.back", "options.tracker.done", "options.tracker.dismiss" };
     internal static Func<UiElement, bool> GameMenuControlAllowed;
 
     // A press is a left click unless it asks for "right", which only collection preview tiles accept.
@@ -909,8 +963,15 @@ internal static class UiRules
         return Denials[key] = DenyUncached(type, path, id, label, localGoldControl);
     }
 
+    // Controls a word above would deny but that only navigate inside the game: the run mode screen's Back (its id says
+    // "Exit"), the one way out of a finished run without a restart.
+    private static readonly HashSet<string> NavigationPaths = new HashSet<string>(StringComparer.Ordinal) {
+        "AdventureScene/AdventureDungeonCrawlSubScene(Clone)/AdventureDungeonCrawl(Clone)/ExitButton"
+    };
+
     private static string DenyUncached(string type, string path, string id, string label, bool localGoldControl)
     {
+        if (path != null && NavigationPaths.Contains(path) && (id == null || id == PathId(path)) && label == "GLOBAL_BACK") return null;
         foreach (string source in new[] { id, type, path, label })
         {
             List<string> words = Words(source);

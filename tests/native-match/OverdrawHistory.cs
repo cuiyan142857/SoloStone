@@ -8,11 +8,33 @@ using SabberStoneCore.Enums;
 using SabberStoneCore.Kettle;
 using SabberStoneCore.Model;
 using SabberStoneCore.Model.Entities;
+using SabberStoneCore.Tasks.PlayerTasks;
 using EngineEntity = SabberStoneCore.Model.Entities.Entity;
 using EngineZone = SabberStoneCore.Enums.Zone;
 
 internal static partial class Program
 {
+    private static void ArchmageStaffTurnStartBurn()
+    {
+        var (match, capture) = AnimationMatch(botTurn: true);
+        var boss = match.Game.Player2;
+        var staff = EngineEntity.FromCard(boss, Cards.FromId("LOOTA_819"), zone: boss.HandZone);
+        InvokeProcess(match, PlayCardTask.Any(boss, staff));
+        InvokeProcess(match, boss.Options().Single(task => task.PlayerTaskType == PlayerTaskType.END_TURN));
+        while (boss.HandZone.Count < 9) Generic.DrawCard(boss, Cards.FromId("CS2_182"));
+        var nzoth = EngineEntity.FromCard(boss, Cards.FromId("OG_133"), zone: boss.DeckZone);
+        FlushFieldHistory(match);
+        int cursor = capture.Packets.Count;
+        InvokeProcess(match, match.Game.Player1.Options().Single(task => task.PlayerTaskType == PlayerTaskType.END_TURN));
+        FlushFieldHistory(match);
+        var rows = History(capture, cursor);
+        Check(boss.HandZone.IsFull && nzoth.Zone == boss.GraveyardZone, "Archmage Staff fills slot ten before the turn draw");
+        CheckBurnedCards(rows, 1, "N'Zoth turn-start burn");
+        var reveal = rows.Single(row => row.HasShowEntity && row.ShowEntity.Entity == nzoth.Id);
+        Check(reveal.ShowEntity.Name == "OG_133" && SnapshotTag(reveal, GameTag.ZONE) == (int)EngineZone.GRAVEYARD
+            && SnapshotTag(reveal, GameTag.REVEALED) == 0, "burn displays N'Zoth once in the graveyard");
+    }
+
     // An opponent Godfrey overdraw burn froze the client: the retained burn actor was revealed, moved to GRAVEYARD and then
     // hidden to SETASIDE, leaving the native "mill" flag set so ZoneChangeList waited forever. Retail shows a burn, discard
     // or mill as one SHOW straight into the destination zone (no extra move, no HIDE afterwards). Also checks that HIDE
@@ -27,6 +49,7 @@ internal static partial class Program
         typeof(NativeMatch).GetMethod("NormalizeBurnedCards", BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, new object[] { openBurn });
         Check(openBurn.List.Count == 3 && openBurn.List[1].HasMetaData && openBurn.List[2].PowerStart.Source == 2,
             "packet flush keeps ancestor burn before unfinished child");
+        ArchmageStaffTurnStartBurn();
         HiddenCardShapeHistory();
         foreach (bool bot in new[] { false, true })
         {

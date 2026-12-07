@@ -1130,7 +1130,7 @@ namespace SabberStoneCore.CardSets.Standard
 							}
 						}
 					}))
-			}));
+			}) { Configure = card => card.ConsumesHistory = true });
 
 		}
 

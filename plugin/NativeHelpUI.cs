@@ -23,11 +23,12 @@ internal static class NativeHelpUI
     private static ManualLogSource log;
     // Launch lane (OfflineProbe sets it); -1 until known, which keeps the browser closed.
     internal static int Lane = -1;
-    private static UIBButton homeButton;
+    private static UIBButton homeButton, statsButton;
     private static Camera camera;
     private static bool disabled;
 
     internal static UIBButton HomeButton => homeButton != null && homeButton.gameObject.activeInHierarchy ? homeButton : null;
+    internal static UIBButton StatsButton => statsButton != null && statsButton.gameObject.activeInHierarchy ? statsButton : null;
 
     internal static void Initialize(Harmony harmony, ManualLogSource logger)
     {
@@ -160,7 +161,9 @@ internal static class NativeHelpUI
             {
                 disabled = true;
                 try { if (homeButton != null) UnityEngine.Object.Destroy(homeButton.gameObject); } catch { }
+                try { if (statsButton != null) UnityEngine.Object.Destroy(statsButton.gameObject); } catch { }
                 homeButton = null;
+                statsButton = null;
                 log?.LogError("NATIVE_HELP home button disabled after failure: " + error);
             }
         }
@@ -175,7 +178,7 @@ internal static class NativeHelpUI
         return gear != null && gear.gameObject.activeInHierarchy && box != null && box.IsInStateWithButtons()
             && !SceneMgr.Get().IsTransitioning() && UniversalInputManager.Get()?.IsDialogActive() != true
             && !(shop != null && shop.IsOpen()) && !NativeRewardUI.BlocksHome && !NativeAchievements.Active
-            && !NativeProfileSelector.BlocksHome;
+            && !NativeProfileSelector.BlocksHome && !NativeStatsScreen.IsOpen;
     }
 
     private static void TickHelp(bool atHome)
@@ -184,12 +187,18 @@ internal static class NativeHelpUI
         if (!want)
         {
             if (homeButton != null && homeButton.gameObject.activeSelf) homeButton.gameObject.SetActive(false);
+            if (statsButton != null && statsButton.gameObject.activeSelf) statsButton.gameObject.SetActive(false);
             return;
         }
         if (homeButton == null) homeButton = Create(bar, gear, "SoloStoneHelpButton", NativeHelpText.ButtonLabel, Show);
         if (!homeButton.gameObject.activeSelf) homeButton.gameObject.SetActive(true);
-        Place(bar, gear, homeButton);
+        Place(bar, gear, homeButton, 0);
+        if (statsButton == null) statsButton = Create(bar, gear, NativeStatsScreen.ButtonObject, NativeStatsScreen.ButtonLabel, OpenStats);
+        if (!statsButton.gameObject.activeSelf) statsButton.gameObject.SetActive(true);
+        Place(bar, gear, statsButton, 1);
     }
+
+    private static bool OpenStats() { NativeStatsScreen.Open(); return NativeStatsScreen.IsOpen; }
 
     private static UIBButton Create(BnetBar bar, BnetBarMenuButton gear, string name, string label, Func<bool> release)
     {
@@ -229,8 +238,8 @@ internal static class NativeHelpUI
         finally { if (def != null) UnityEngine.Object.Destroy(def); }
     }
 
-    // Right-aligned with the gear, just above the bar: clear of the gold counter (left of the gear), the drawer and the box.
-    private static void Place(BnetBar bar, BnetBarMenuButton gear, UIBButton buttonObject)
+    // Right-aligned with the gear, stacked above the bar (row 0 = Help, row 1 = Stats): clear of the gold counter, drawer and box.
+    private static void Place(BnetBar bar, BnetBarMenuButton gear, UIBButton buttonObject, int row = 0)
     {
         if (camera == null) camera = CameraUtils.FindFirstByLayerMask(1 << gear.gameObject.layer)
             ?? throw new InvalidOperationException("bottom bar camera unavailable");
@@ -246,8 +255,9 @@ internal static class NativeHelpUI
             buttonObject.transform.localScale *= scale;
             button = ScreenRect(buttonObject.gameObject, false);
         }
+        float gap = Screen.height * GapShare;
         float targetX = menu.xMax - button.width * 0.5f;
-        var target = new Vector2(targetX, Mathf.Max(barTop, menu.yMax) + Screen.height * GapShare + button.height * 0.5f);
+        var target = new Vector2(targetX, Mathf.Max(barTop, menu.yMax) + gap + button.height * 0.5f + row * (button.height + gap));
         Vector3 from = camera.WorldToScreenPoint(Center(buttonObject.gameObject));
         // Behind the gear's depth plane, where the native bar tooltips (gear, gold counter) sit, so they draw over this button
         // (owner 2026-10-28: they rendered behind it): the button's near face is held just beyond that plane.

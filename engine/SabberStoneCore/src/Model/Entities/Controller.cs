@@ -323,7 +323,6 @@ namespace SabberStoneCore.Model.Entities
 		{
 			// remove hero and place it to the setaside zone
 			int[] playerbound = Hero == null ? null : Actions.PlayerboundHeroTags.Take(Hero);
-			Weapon weapon = null;
 			AuraEffects auraEffects = null;
 			Hero previousHero = Hero;
 			if  (Hero != null)
@@ -334,10 +333,6 @@ namespace SabberStoneCore.Model.Entities
 				//Hero[GameTag.NUM_ATTACKS_THIS_TURN ] = 0;
 				//Hero[GameTag.DAMAGE] = 0;
 				//Hero[GameTag.REVEALED] = 1;
-				if (Hero.Weapon != null)
-				{
-					weapon = Hero.Weapon;
-				}
 
 				auraEffects = Hero.AuraEffects;
 			}
@@ -349,7 +344,7 @@ namespace SabberStoneCore.Model.Entities
             if (playerbound != null) Actions.PlayerboundHeroTags.Give(Hero, playerbound);
 			Hero.HeroPower = FromCard(this, powerCard ?? Cards.FromAssetId(Hero[GameTag.HERO_POWER]),
 				new EntityData { [GameTag.CREATOR] = Hero.Id }) as HeroPower;
-			Hero.Weapon = weapon;
+			Hero.InheritWeapon(previousHero);
 			Hero.AuraEffects = auraEffects;
 			Actions.CorpseRules.CarryPlayerDeathrattle(previousHero, Hero);
 		}
@@ -437,7 +432,8 @@ namespace SabberStoneCore.Model.Entities
 				else
 				{
 					IPlayable[] playables = handSpan[i].ChooseOnePlayables;
-					for (int j = 1; j < 3; j++)
+					int count = Game.LegacyTwoBranchReplay ? 2 : playables.Length;
+					for (int j = 1; j <= count; j++)
 						GetPlayCardTasks(handSpan[i], playables[j - 1], j);
 				}
 			}
@@ -569,20 +565,8 @@ namespace SabberStoneCore.Model.Entities
 					case CardType.LOCATION when BoardZone.IsFull:
 					case CardType.MINION when BoardZone.IsFull:
 						return;
-					case CardType.SPELL:
-					{
-						if (card.IsSecret)
-						{
-							if (SecretZone.IsFull) // REQ_SECRET_CAP
-								return;
-							if (SecretZone.HasSameCard(card)) // REQ_UNIQUE_SECRET, a reprint counts as the same Secret (#225)
-								return;
-						}
-
-						if (card.IsQuest && !Actions.QuestRules.CanInstall(this, card))
-							return;
-						break;
-					}
+					case CardType.SPELL when (chooseOnePlayable ?? playable) is Spell spell && !SecretZone.CanPlay(spell):
+						return;
 				}
 
 				{
@@ -602,9 +586,10 @@ namespace SabberStoneCore.Model.Entities
                                     allOptions.Add(PlayCardTask.Any(this, playable, location, playable is Spell ? -1 : i, subOption, skipPrePhase));
                         return;
                     }
-					Character[] targets = GetTargets(card);
-                    if (playable.ChooseOne && playable[GameTag.CHOOSE_BOTH] > 0)
-                        targets = playable.ValidPlayTargets.Cast<Character>().ToArray();
+                    bool chooseBoth = playable.ChooseOne && Actions.Generic.UsesChooseBoth(playable);
+                    Character[] targets = chooseBoth
+                        ? playable.ValidPlayTargets.Cast<Character>().ToArray()
+                        : GetTargets(card, playable.Card.Type);
                     if (targets != null && card.SourceTargetingPredicate != null)
                     {
                         var source = playable;
@@ -624,7 +609,7 @@ namespace SabberStoneCore.Model.Entities
 					{
 						if (targets.Length == 0)
 						{
-							if (card.MustHaveTargetToPlay)
+							if (chooseBoth ? !playable.IsValidPlayTarget(null) : card.MustHaveTargetToPlay)
 								return;
 
 							if (playable is Minion || playable is BoardObject)
@@ -653,7 +638,7 @@ namespace SabberStoneCore.Model.Entities
 
 			// Returns null if targeting is not required
 			// Returns 0 Array if there is no available target
-			Character[] GetTargets(Card card)
+			Character[] GetTargets(Card card, CardType? parentType = null)
 			{
 				// Check it needs additional validation
 				if (!card.TargetingAvailabilityPredicate?.Invoke(this, card) ?? false)
@@ -730,10 +715,11 @@ namespace SabberStoneCore.Model.Entities
                         card.Type, card[GameTag.SPELL_SCHOOL], t)).ToArray();
 
                 // Filtering for target_if_available
+				bool blocksElusive = (parentType ?? card.Type) is CardType.SPELL or CardType.HERO_POWER;
 				TargetingPredicate p = card.TargetingPredicate;
 				if (p != null)
 				{
-					if (card.Type == CardType.SPELL || card.Type == CardType.HERO_POWER)
+					if (blocksElusive)
 					{
 						Character[] buffer = new Character[targets.Length];
 						int i = 0;
@@ -775,7 +761,7 @@ namespace SabberStoneCore.Model.Entities
 						return buffer;
 					}
 				}
-				else if (card.Type == CardType.SPELL || card.Type == CardType.HERO_POWER)
+				else if (blocksElusive)
 				{
 					Character[] buffer = new Character[targets.Length];
 					int i = 0;

@@ -152,7 +152,12 @@ public static class Canonical
         });
     }
 
-    public static string State(Game game)
+    public static string State(Game game) => State(game, includeDeathrattle: true);
+
+    // Published replay schemas use the original ledger fields for their state fingerprint.
+    internal static string RecordedState(Game game) => State(game, includeDeathrattle: false);
+
+    private static string State(Game game, bool includeDeathrattle)
     {
         var text = new StringBuilder();
         IEnumerable<IEntity> entities = new IEntity[] { game, game.Player1, game.Player2 }
@@ -177,7 +182,7 @@ public static class Canonical
         }
 #if SOURCE_ENGINE
         if (game.HistoryFacts.HasConsumers)
-            text.Append("|history-facts-v1:").Append(game.HistoryFacts.CanonicalText()).Append('\n');
+            text.Append("|history-facts-v1:").Append(game.HistoryFacts.CanonicalText(includeDeathrattle)).Append('\n');
 #endif
         return text.ToString();
     }

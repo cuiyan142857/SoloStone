@@ -325,6 +325,12 @@ public sealed class PlaytestRecord : IMatchRecorder, IDisposable
         pending["optionsIndex"] = optionsIndex; pending["choices"] = choices.ToArray(); pending["conceded"] = conceded;
     }
     public void OnImplicitAction(string kind) { pending = Event(kind); }
+#if !SOLOSTONE_RELEASE
+    internal void OnSandboxStage(string scenario, int entityIdFloor)
+    {
+        pending = Event("sandbox-stage"); pending["scenario"] = scenario; pending["entityIdFloor"] = entityIdFloor;
+    }
+#endif
     // Legacy opponents have no search trace. Preserve a runner's richer decision when present.
     public void OnNpcAction(int turn, string action)
     {

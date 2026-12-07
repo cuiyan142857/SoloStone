@@ -40,7 +40,19 @@ public sealed class HandSample
 public static class CardFrequencies
 {
     // One deterministic, immutable class prior per process; no opponent list is an input.
-    private static readonly IReadOnlyDictionary<CardClass, IReadOnlyList<CardFrequency>> Tables = Build();
+    private static readonly IReadOnlyDictionary<CardClass, IReadOnlyList<CardFrequency>> standardTables = Build();
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Func<IReadOnlyList<PopulationDeck>>,
+        Dictionary<CardClass, IReadOnlyList<CardFrequency>>> classicTables = new System.Runtime.CompilerServices.ConditionalWeakTable<Func<IReadOnlyList<PopulationDeck>>, Dictionary<CardClass, IReadOnlyList<CardFrequency>>>();
+    private static IReadOnlyDictionary<CardClass, IReadOnlyList<CardFrequency>> Tables
+    {
+        get {
+            var population = NpcWorldHooks.ClassicPopulation;
+            return population == null ? standardTables : classicTables.GetValue(population, BuildClassic);
+        }
+    }
+    private static Dictionary<CardClass, IReadOnlyList<CardFrequency>> BuildClassic(Func<IReadOnlyList<PopulationDeck>> source) =>
+        source().GroupBy(d => d.Class).ToDictionary(group => group.Key, group => GoldenData.Copy(group.SelectMany(d => d.Cards)
+            .GroupBy(id => id).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => new CardFrequency(g.Key, (double)g.Count() / group.Count()))));
     private static LocalDeck[] SourceDecks() => LocalDecks.All.Concat(LocalDecks.TestLoaners.Where(d => d.Id.StartsWith("showcase-", StringComparison.Ordinal)))
             .Concat(LocalDecks.TestOpponents.Where(d => d.Id.StartsWith("showcase-", StringComparison.Ordinal)))
             .Concat(LocalDecks.NpcDecks).OrderBy(d => d.Id, StringComparer.Ordinal).ToArray();
@@ -83,6 +95,7 @@ public static class CardFrequencies
     private static readonly Dictionary<long, KeyValuePair<int, double>[]> ClearCache = new Dictionary<long, KeyValuePair<int, double>[]>();
     internal static IReadOnlyList<KeyValuePair<int, double>> Clears(CardClass heroClass, int mana)
     {
+        if (NpcWorldHooks.ClassicPopulation != null) return Clears(ForOrEmpty(heroClass), mana);
         long key = (long)heroClass * 64 + Math.Max(0, Math.Min(10, mana));
         lock (ClearCache) {
             KeyValuePair<int, double>[] cached;

@@ -2,6 +2,23 @@ using System;
 
 internal sealed class NativeStallClock
 {
+    // Native uses <=4 s plus spell time. Retain the margin for an authored longer display and a fresh owner.
+    internal static bool ShouldReleaseBigCard(double elapsed, int queueCount, bool currentTask, bool pendingChoice,
+        double normalDisplaySeconds, bool nativeTimeout)
+    {
+        return !double.IsNaN(elapsed) && !double.IsInfinity(elapsed)
+            && !double.IsNaN(normalDisplaySeconds) && !double.IsInfinity(normalDisplaySeconds)
+            && elapsed > Math.Max(10, normalDisplaySeconds + 6) && !pendingChoice
+            && (nativeTimeout || queueCount > 0 && !currentTask);
+    }
+
+    internal static bool HoldBigCardForChoice(bool interactive, bool opposing, bool nativeTimeout, double now, ref double since)
+    {
+        // The player can take as long as needed. An opposing preview wait still ages its same display owner.
+        if (interactive) since = now;
+        return interactive || opposing && !nativeTimeout;
+    }
+
     private object controller, task;
     private string match, progress;
     private double since, last;

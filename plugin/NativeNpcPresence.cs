@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using BepInEx.Logging;
@@ -29,6 +30,10 @@ internal static class NativeNpcPresence
     private static readonly MethodInfo DoSquelchClick = AccessTools.Method(typeof(EnemyEmoteHandler), "DoSquelchClick");
     private static readonly FieldInfo AvailableEmotes = AccessTools.Field(typeof(EmoteHandler), "m_availableEmotes");
     private static readonly FieldInfo CurrentEmoteType = AccessTools.Field(typeof(EmoteOption), "m_currentEmoteType");
+    private static readonly FieldInfo SorryEmote = AccessTools.Field(typeof(EmoteHandler), "m_SorryEmoteOverride");
+    private static bool sorryMenuInstalled;
+    private static GuardSorrySlot<EmoteOption> guardSorrySlot;
+    private static EmoteHandler guardSorryHandler;
     // Per game entity (one match): requests made (native or ours), when, and whether presence was reported.
     private static GameEntity tracked;
     private static bool nativeRequested, reported;
@@ -42,24 +47,74 @@ internal static class NativeNpcPresence
         TryPatch(harmony, AccessTools.Method(typeof(GameEntity), "NotifyOfMulliganInitialized"), nameof(LoadEnemyEmoteHandler), postfix: true);
         TryPatch(harmony, AccessTools.Method(typeof(RemoteActionHandler), "CanReceiveEnemyEmote"), nameof(CanReceiveEnemyEmote), postfix: false);
         TryPatch(harmony, AccessTools.Method(typeof(Player), "UpdateName"), nameof(UpdateOpponentName), postfix: true);
+        sorryMenuInstalled = SorryEmote != null && AvailableEmotes != null
+            && TryPatch(harmony, AccessTools.Method(typeof(EmoteHandler), "DetermineAvailableEmotes"), nameof(BeforeDetermineEmotes), postfix: false)
+            && TryPatch(harmony, AccessTools.Method(typeof(EmoteHandler), "DetermineAvailableEmotes"), nameof(SelectSorryEmote), postfix: true)
+            && TryPatch(harmony, AccessTools.Method(typeof(EmoteHandler), nameof(EmoteHandler.ShowEmotes)), nameof(RefreshSorryEmote), postfix: false);
         if (PlayerName == null) log?.LogWarning("npc-presence: Player.m_name missing; native opponent name unavailable");
         if (EnemyEmote1 == null || DoSquelchClick == null) log?.LogWarning("npc-presence: EnemyEmoteHandler squelch members missing; test-control squelch unavailable");
         if (AvailableEmotes == null || CurrentEmoteType == null) log?.LogWarning("npc-presence: EmoteHandler option members missing; test-control emote unavailable");
         log?.LogInfo("npc-presence: hooks installed");
     }
 
-    private static void TryPatch(Harmony harmony, MethodInfo original, string hook, bool postfix)
+    private static bool TryPatch(Harmony harmony, MethodInfo original, string hook, bool postfix)
     {
         try
         {
             if (original == null) throw new MissingMethodException(hook);
             var method = new HarmonyMethod(typeof(NativeNpcPresence), hook);
             if (postfix) harmony.Patch(original, postfix: method); else harmony.Patch(original, prefix: method);
+            return true;
         }
-        catch (Exception error) { log?.LogWarning("npc-presence: hook " + hook + " unavailable: " + error.Message); }
+        catch (Exception error) { log?.LogWarning("npc-presence: hook " + hook + " unavailable: " + error.Message); return false; }
     }
 
     private static bool Local => activeMatch?.Invoke()?.Game != null;
+
+    internal static bool HumanSorrySupported() => sorryMenuInstalled && EmoteHandler.Get() is EmoteHandler handler
+        && SorryEmote.GetValue(handler) is EmoteOption option && option != null && option.m_EmoteType == EmoteType.SORRY
+        && HasSorryLine(GameState.Get()?.GetFriendlySidePlayer());
+
+    internal static bool NpcSorrySupported() => HasSorryLine(GameState.Get()?.GetOpposingSidePlayer());
+
+    private static bool HasSorryLine(Player player) => player?.GetHeroCard()?.GetEmoteEntry(EmoteType.SORRY, true) != null;
+
+    private static bool ShouldSelectSorry() => NativeMatch.SorryUnlocked(activeMatch?.Invoke()?.Game?.Player1)
+        && HumanSorrySupported();
+
+    private static void BeforeDetermineEmotes(EmoteHandler __instance)
+    {
+        if (ReferenceEquals(__instance, guardSorryHandler)) RestoreSorryEmote();
+    }
+
+    private static void SelectSorryEmote(EmoteHandler __instance)
+    {
+        if (!ShouldSelectSorry() || guardSorrySlot != null || !(SorryEmote.GetValue(__instance) is EmoteOption sorry) || sorry == null
+            || !(AvailableEmotes.GetValue(__instance) is List<EmoteOption> options)) return;
+        int wow = __instance.m_DefaultEmotes?.FindIndex(option => option != null && option.m_EmoteType == EmoteType.WOW) ?? -1;
+        guardSorrySlot = GuardSorrySlot<EmoteOption>.Replace(options, wow, sorry, option => option.gameObject.activeSelf, SetEmoteActive);
+        if (guardSorrySlot == null) return;
+        guardSorryHandler = __instance;
+        sorry.UpdateEmoteType();
+    }
+
+    private static void RefreshSorryEmote(EmoteHandler __instance)
+    {
+        if (guardSorrySlot != null && (!ReferenceEquals(__instance, guardSorryHandler) || !ShouldSelectSorry())) RestoreSorryEmote();
+        SelectSorryEmote(__instance);
+    }
+
+    private static void SetEmoteActive(EmoteOption option, bool active)
+    {
+        if (option != null) option.gameObject.SetActive(active);
+    }
+
+    internal static void RestoreSorryEmote()
+    {
+        guardSorrySlot?.Restore(SetEmoteActive);
+        guardSorrySlot = null;
+        guardSorryHandler = null;
+    }
 
     // Squelch state of the NPC (native right-click on the opponent hero); false while no handler exists.
     internal static bool NpcSquelched()
@@ -158,11 +213,16 @@ internal static class NativeNpcPresence
     }
 
     // Before the handler has loaded (or when it could not be), a local match accepts a valid opponent emote type.
-    private static bool CanReceiveEnemyEmote(EmoteType __0, ref bool __result)
+    private static bool CanReceiveEnemyEmote(EmoteType __0, int __1, ref bool __result)
     {
         try
         {
             if (!Local) return true;
+            if (__0 == EmoteType.SORRY && NativeMatch.SorryUnlocked(activeMatch().Game.Player2))
+            {
+                __result = NpcSorrySupported() && EnemyEmoteHandler.Get()?.IsSquelched(__1) != true;
+                return false;
+            }
             bool present = EnemyEmoteHandler.Get() != null;
             if (!reported)
             {
@@ -186,6 +246,14 @@ internal static class NativeNpcPresence
             // Rivals-lite: the plate carries the head-to-head record (OpponentPlateName); the engine name stays the NPC name.
             string name = match?.Game != null ? match.OpponentPlateName ?? match.OpponentName : null;
             if (string.IsNullOrEmpty(name) || PlayerName == null || __instance.GetSide() != Player.Side.OPPOSING) return;
+            // A run boss goes by its hero, as an AI mission's opponent does natively: Player.SetHero renames the plate, so a
+            // boss whose hero changes mid-fight (George and Karl's Tag Team) shows the hero now in play.
+            var encounter = match.ActiveEncounter;
+            if (encounter?.NpcHero != null && encounter.NpcName == null)
+            {
+                string hero = __instance.GetHero()?.GetName();
+                if (!string.IsNullOrEmpty(hero)) name = hero;
+            }
             PlayerName.SetValue(__instance, name);
         }
         catch (Exception) { }
@@ -220,6 +288,7 @@ internal static class NativeNpcPresence
     {
         if (!Local) throw new InvalidOperationException("No local NPC match");
         var emotes = EmoteHandler.Get() ?? throw new InvalidOperationException("EmoteHandler not loaded");
+        RefreshSorryEmote(emotes);
         if (AvailableEmotes == null || CurrentEmoteType == null) throw new InvalidOperationException("Native emote members missing");
         if (emotes.EmoteSpamBlocked()) throw new InvalidOperationException("Emote spam-blocked");
         var options = AvailableEmotes.GetValue(emotes) as System.Collections.IEnumerable
@@ -243,6 +312,7 @@ internal static class NativeNpcPresence
             case EmoteType.WELL_PLAYED: name = "WellPlayed"; break;
             case EmoteType.THANKS: name = "Thanks"; break;
             case EmoteType.WOW: name = "Wow"; break;
+            case EmoteType.SORRY: name = "Sorry"; break;
             case EmoteType.OOPS: name = "Oops"; break;
             case EmoteType.THREATEN: name = "Threaten"; break;
             default: throw new ArgumentException("Unsupported NPC emote");

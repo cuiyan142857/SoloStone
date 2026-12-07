@@ -18,6 +18,7 @@ internal sealed class DeckCodeRefusal : Exception
 internal sealed class DeckCodePlan
 {
     internal string Hero, Name;
+    internal bool IsClassic;
     internal List<string> Cards = new List<string>();
     internal List<LocalSideboard> Sideboards = new List<LocalSideboard>();
     // Copies the code held (main deck plus sideboards) and what became of the ones that were not kept.
@@ -62,10 +63,19 @@ internal static class NativeDeckCodeImport
         }
     }
 
+    internal static bool AllowClassicClipboardGate(bool classicSupported, bool isCollectionScene, bool isClassicFormat,
+        string alertMessage, string classicInvalidMessage, bool heroUnlocked, bool duplicateEditedDeck) =>
+        classicSupported && isCollectionScene && isClassicFormat
+        && !string.IsNullOrEmpty(classicInvalidMessage)
+        && string.Equals(alertMessage, classicInvalidMessage, StringComparison.Ordinal)
+        && heroUnlocked && !duplicateEditedDeck;
+
     internal static DeckCodePlan Plan(string hero, string codeName, string fallbackName,
-        IEnumerable<(string id, int qty)> main, IEnumerable<(string owner, string id, int qty)> side)
+        IEnumerable<(string id, int qty)> main, IEnumerable<(string owner, string id, int qty)> side, bool classic = false)
     {
-        if (hero == null || !LocalDecks.PlayerHeroes.Contains(hero))
+        if (classic && LocalDecks.ClassicStarters.Count == 0)
+            throw new DeckCodeRefusal(DeckCodeRefusalReason.NoUsableCards, "Classic is unavailable on this client.");
+        if (hero == null || !(classic ? LocalDecks.ClassicHeroes : LocalDecks.PlayerHeroes).Contains(hero))
             throw new DeckCodeRefusal(DeckCodeRefusalReason.UnsupportedClass, "This deck code is for a class SoloStone does not have.");
         var mainRows = (main ?? Enumerable.Empty<(string, int)>()).ToList();
         var sideRows = (side ?? Enumerable.Empty<(string, string, int)>()).ToList();
@@ -74,7 +84,7 @@ internal static class NativeDeckCodeImport
             throw new DeckCodeRefusal(DeckCodeRefusalReason.Malformed, "This deck code is damaged.");
         if (mainRows.Sum(row => row.qty) == 0)
             throw new DeckCodeRefusal(DeckCodeRefusalReason.Empty, "This deck code holds no cards.");
-        var plan = new DeckCodePlan { Hero = hero, CodeCards = (int)total, Name = Name(hero, codeName, fallbackName) };
+        var plan = new DeckCodePlan { Hero = hero, IsClassic = classic, CodeCards = (int)total, Name = Name(hero, codeName, fallbackName) };
         var heroClass = LocalDecks.HeroClass(hero);
 
         // 1. Usable, class-legal cards in code order. Fabled companions are never listed: each primary brings its own.
@@ -88,7 +98,8 @@ internal static class NativeDeckCodeImport
                     if (!mainRows.Any(other => other.id != null && other.qty > 0 && LocalDecks.FabledBundle(other.id).Contains(row.id))) plan.Unusable++;
                     continue;
                 }
-                if (!Usable(row.id) || LocalDecks.IsUnsupportedSideboardOwner(row.id)) { plan.Unusable++; continue; }
+                bool usable = classic ? LocalDecks.IsLegalClassicCard(row.id) : Usable(row.id) && !LocalDecks.IsUnsupportedSideboardOwner(row.id);
+                if (!usable) { plan.Unusable++; continue; }
                 if (!LocalDecks.IsAllowedInDeck(Cards.FromId(row.id), heroClass)) { plan.WrongClass++; continue; }
                 legal.Add(row.id);
             }
@@ -130,7 +141,7 @@ internal static class NativeDeckCodeImport
         {
             var wanted = owner.SelectMany(row => Enumerable.Repeat(row.id, row.qty)).ToList();
             var board = new List<string>();
-            if (owner.Key.Length > 0 && ids.Contains(owner.Key) && LocalDecks.HasModelledSideboard(owner.Key))
+            if (!classic && owner.Key.Length > 0 && ids.Contains(owner.Key) && LocalDecks.HasModelledSideboard(owner.Key))
                 foreach (string id in wanted)
                     if (id != null && LocalDecks.SideboardEligible(owner.Key, id) && board.Count < LocalDecks.SideboardSlotCount(owner.Key)) board.Add(id);
             bool accepted = board.Count > 0 && FitsSideboard(ids, owner.Key, board);

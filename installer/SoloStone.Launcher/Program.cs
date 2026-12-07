@@ -56,14 +56,15 @@ namespace SoloStone
         internal static string Friendly(Exception e) => Messages.Friendly(e);
         static string[] NoSafetyFailures => new string[0];
         internal static Verdict CheckFolder(ClientFacts facts,Options o,string[] safety)
-            => ClientGate.Evaluate(facts,TestedClient.Compiled(),new ManifestStore(o.Root,UpdateConfig.Compiled()).Current(),new NoBindingManifest(),safety);
+            => ClientGate.Evaluate(facts,TestedClient.Compiled(),new ManifestStore(o.Root,UpdateConfig.Compiled()).Current(),new ReleaseBindingCheck(),safety);
         internal static int Execute(Options o,Action<string> progress) {
             string bundle=AppDomain.CurrentDomain.BaseDirectory;
             Safety.NoLinks(o.Root);
             if(o.Command=="preflight" || o.Command=="preflight-uninstall") {
                 if(o.App==null) throw new InvalidOperationException("Preflight requires the actual --app destination.");
                 // Setup's temporary launcher can finish an update a kill cut short. It runs outside the app folder, so it needs no helper.
-                if(o.Command=="preflight") Installer.ResumeInterrupted(o.Root,()=>new UpdateEngine(o.Root,new WindowsUpdateHost(o.Root),progress));
+                var pending=new UpdateEngine(o.Root,new WindowsUpdateHost(o.Root),progress);
+                if(o.Command=="preflight" || pending.Journal?.ClientSwap!=null) Installer.ResumeInterrupted(o.Root,()=>pending);
                 Installer.Preflight(o.Root,o.App,WindowsHost.RegisteredFolders(),o.Command=="preflight-uninstall"); return 0;
             }
             if(o.Command=="check-payload") return CheckPayload(o,o.App??bundle,progress);
@@ -75,7 +76,7 @@ namespace SoloStone
             if(o.Command=="check-client") {
                 // A staged launcher checks a stopped copy, so running Battle.net must not hold an update. Only the wizard's folder step asks.
                 string[] safety=o.Source!=null?WindowsHost.IdleFailures(o.Root):NoSafetyFailures;
-                Verdict verdict=CheckClient.Run(o.Root,o.Source,TestedClient.Compiled(),UpdateConfig.Compiled(),new NoBindingManifest(),safety);
+                Verdict verdict=CheckClient.Run(o.Root,o.Source,TestedClient.Compiled(),UpdateConfig.Compiled(),new ReleaseBindingCheck(),safety,o.Prepared);
                 progress(o.Json?verdict.ToJson():verdict.Message); return 0;
             }
             var host=new WindowsUpdateHost(o.Root);
@@ -84,12 +85,12 @@ namespace SoloStone
             using(var lease=OpenLease(o.Root)) {
                 var engine=new UpdateEngine(o.Root,host,progress);
                 // Status only reads. Setup has no journal, and uninstall removes whatever a journal names.
-                if(o.Command!="setup" && o.Command!="uninstall" && o.Command!="status" && o.Command!="settings") {
+                if(o.Command!="setup" && (o.Command!="uninstall" || engine.Journal?.ClientSwap!=null) && o.Command!="status" && o.Command!="settings") {
                     // A helper now owns the journal and is waiting for this process to exit. Going on would race it.
                     if(engine.Resume()==ResumeOutcome.HandedOff) { progress(Messages.UpdateFinishing); return 0; }
                 }
                 if(o.Command=="status") {
-                    var report=StatusReport.Build(o.Root,engine,TestedClient.Compiled(),UpdateConfig.Compiled(),new NoBindingManifest(),NoSafetyFailures);
+                    var report=StatusReport.Build(o.Root,engine,TestedClient.Compiled(),UpdateConfig.Compiled(),new ReleaseBindingCheck(),NoSafetyFailures);
                     progress(o.Json?report.ToJson():(report.Installed?"Installed: "+report.ReleaseVersion+". Client: "+report.ClientVersion+". "+report.Verdict?.Message:"Not installed. "+report.InstallProblem)); return 0;
                 }
                 if(o.Command=="settings") { Settings.SaveChecks(o.Root,o.UpdatesSwitch=="on"); progress("Update checks are "+o.UpdatesSwitch+"."); return 0; }
@@ -121,8 +122,34 @@ namespace SoloStone
                     if(!o.DryRun) progress("Firewall rules verified."); return 0;
                 }
                 if(o.Command=="update") return RunUpdate(o,engine,progress);
+                if(o.Command=="upgrade-client") {
+                    WindowsHost.RequireIdle(o.Root);
+                    var upgraded=ClientUpgrade.Upgrade(new ClientUpgradeOptions { Root=o.Root, Source=o.Source, Bundle=bundle, SaveRoot=WindowsHost.SaveRoot,
+                        Registered=WindowsHost.RegisteredFolders(), Check=facts=>CheckFolder(facts,o,WindowsHost.IdleFailures(o.Root)),
+                        AcceptedWarning=o.AcceptWarning, AllowNoRollback=o.NoRollback, Progress=progress });
+                    if(upgraded.FirewallUpdateNeeded || !WindowsHost.HasRules(upgraded.Record)) {
+                        progress("Windows will ask permission to update the copy's internet block…");
+                        WindowsHost.Firewall(upgraded.Record,true);
+                    }
+                    progress("Client copy updated to "+upgraded.Record.ClientVersion+(upgraded.BackupCreated?" (previous "+upgraded.PreviousVersion+" copy kept for rollback).":"."));
+                    return 0;
+                }
+                if(o.Command=="delete-client-backup") {
+                    WindowsHost.RequireIdle(o.Root);
+                    long freed=ClientUpgrade.DeleteBackup(o.Root,WindowsHost.RegisteredFolders());
+                    progress("Deleted previous client backup copy (freed "+ClientUpgrade.Gb(freed)+").");
+                    return 0;
+                }
                 if(o.Command=="rollback") {
-                    var result=engine.Rollback(); progress(result.Message);
+                    var result=engine.Rollback();
+                    if(result.Outcome==RollbackOutcome.NoPrevious && ClientUpgrade.BackupInfo(o.Root)?.CanRestore==true) {
+                        WindowsHost.RequireIdle(o.Root);
+                        var restored=ClientUpgrade.RestoreBackup(o.Root,WindowsHost.RegisteredFolders(),progress);
+                        if(restored.FirewallUpdateNeeded || !WindowsHost.HasRules(restored.Record)) WindowsHost.Firewall(restored.Record,true);
+                        progress("Rolled back client copy to Hearthstone "+restored.RestoredVersion+".");
+                        return 0;
+                    }
+                    progress(result.Message);
                     return result.Outcome==RollbackOutcome.Done?0:1;
                 }
                 if(o.Command=="restore-backup") { progress(engine.RestoreBackup(o.BackupId).Message); return 0; }
@@ -160,7 +187,7 @@ namespace SoloStone
             }
             Action<string> logged=line=>{ InstallerLog.Write(o.Root,line); progress(line); };
             using(var lease=Lease.Wait(o.Root,TimeSpan.FromSeconds(30))) {
-                new UpdateEngine(o.Root,host,logged).RunHelper(o.Command,o.Version);
+                new UpdateEngine(o.Root,host,logged).RunHelper(o.Command,o.Version,o.Source,o.AcceptWarning);
                 o.StartAppAfter=true;
             }
             return 0;
@@ -184,9 +211,9 @@ namespace SoloStone
         static int RunUpdate(Options o,UpdateEngine engine,Action<string> progress) {
             var service=new UpdateService(o.Root,UpdateConfig.Compiled(),new WebHttp(),engine);
             if(o.CheckOnly) { progress(service.Check(CancellationToken.None).Message); return 0; }
-            var result=service.Apply(o.AcceptWarning,CancellationToken.None);
-            progress(result.Message);
-            return result.Outcome==UpdateOutcome.Failed || result.Outcome==UpdateOutcome.Refused || result.Outcome==UpdateOutcome.NeedsConfirmation?1:0;
+            var result=service.Apply(o.AcceptWarning,CancellationToken.None,source:o.Source);
+            progress(result.Outcome==UpdateOutcome.NeedsClientUpgrade?result.Message+" Run update --source <folder> to continue.":result.Message);
+            return result.Outcome==UpdateOutcome.Failed || result.Outcome==UpdateOutcome.Refused || result.Outcome==UpdateOutcome.NeedsConfirmation || result.Outcome==UpdateOutcome.NeedsClientUpgrade?1:0;
         }
         static int CheckPayload(Options o,string app,Action<string> progress) {
             var payload=Json.Read<Payload>(Path.Combine(app,"payload.json")); payload.Verify(Path.Combine(app,"payload"));

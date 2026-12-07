@@ -20,3 +20,12 @@ Batch-13 EDR_461 bytes remain verbatim in `B14F1HistoryDefinitionProof.cs`.
 `offline-standard-pools-v1-pool-pilot-paladin-v1-vs-pool-pilot-paladin-v1-s3-random`
 replay, `CardPlayedFact:783`. It preserves a historical definition with triggers
 so additive trigger fields cannot silently change old layouts.
+
+`pre-7bba54be-FIR_907.b64` is Amirdrassil's detached v0 definition emitted by
+the engine at `b94071d1`, before `LocationActivation.ClearsSlotBeforeFinalEffect`.
+
+The two `taught-spell` XML files list the wire records of detached definitions
+from the unmodified `414e3c47` engine, including the cast callback key shared
+by Treant and Pupil. The test packs the frozen records independently of the
+current engine and checks each SHA-256 against the original binary export
+before decoding, re-encoding and playing the historical definition.

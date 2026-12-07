@@ -12,6 +12,7 @@
 // GNU Affero General Public License for more details.
 #endregion
 using System;
+using System.Collections.Generic;
 using SabberStoneCore.Model.Events;
 using SabberStoneCore.Enums;
 using SabberStoneCore.Kettle;
@@ -93,7 +94,8 @@ namespace SabberStoneCore.Actions
                 }
 				Trigger.ValidateTriggers(g, source, SequenceType.Target);
 				g.Resolution.CaptureValidation(SequenceType.Target);
-				if (!AttackPhase.Invoke(c, source, skipDeathPhase, skipPrePhase && historyAttack.IsForced))
+				if (!AttackPhase.Invoke(c, source, g.CurrentEventData.ForgetfulRedirected ? (ICharacter)g.CurrentEventData.EventTarget : target,
+                    skipDeathPhase, skipPrePhase && historyAttack.IsForced))
 				{
 					historyAttack.SetTarget((ICharacter)g.CurrentEventData.EventTarget);
                     historyAttack.Finish(false);
@@ -190,23 +192,34 @@ namespace SabberStoneCore.Actions
 				source.NativeTags[GameTag.ATTACKING] = 1;
 				target.NativeTags[GameTag.DEFENDING] = 1;
 
-				// Invoke onAttackTrigger
-				//Trigger.ValidateTriggers(g, source, SequenceType.Attack);
+                ICharacter defending = target;
+                HashSet<int> checkedTargets = null;
+                while (true)
+                {
+                    g.TaskQueue.StartEvent();
+                    if (checkedTargets == null) g.TriggerManager.OnAttackTrigger(source);
+                    else g.TriggerManager.OnRedirectedAttackSecrets(source);
+                    g.ProcessTasks();
+                    g.TaskQueue.EndEvent();
 
-				g.TaskQueue.StartEvent();
-				source.Game.TriggerManager.OnAttackTrigger(source);
-				g.ProcessTasks();
-				g.TaskQueue.EndEvent();
-				if (DeathContextRules.ConsumeAttackCancellation(source) || source.ToBeDestroyed || target.ToBeDestroyed || (source.Zone != null && source.Zone.Type != Zone.PLAY) ||
-				    (target.Zone != null && target.Zone.Type != Zone.PLAY))
-				{
-					source.NativeTags[GameTag.ATTACKING] = 0;
-					target.NativeTags[GameTag.DEFENDING] = 0;
+                    var actual = g.CurrentEventData.ForgetfulRedirected ? (ICharacter)g.CurrentEventData.EventTarget : defending;
+                    if (DeathContextRules.ConsumeAttackCancellation(source) || source.ToBeDestroyed || actual.ToBeDestroyed
+                        || source.Zone != null && source.Zone.Type != Zone.PLAY
+                        || actual.Zone != null && actual.Zone.Type != Zone.PLAY)
+                    {
+                        source.NativeTags[GameTag.ATTACKING] = 0;
+                        defending.NativeTags[GameTag.DEFENDING] = 0;
+                        return false;
+                    }
+                    if (actual == defending) break;
 
-					g.Log(LogLevel.INFO, BlockType.ATTACK, "OnAttackTrigger",
-						!g.Logging ? "" : "Oh shizzle, something died to the shizzeling of triggering ...");
-					return false;
-				}
+                    // Forgetful's new target may qualify for Secrets that stayed hidden. Repeat only the Secret listeners.
+                    checkedTargets ??= new HashSet<int> { defending.Id };
+                    defending.NativeTags[GameTag.DEFENDING] = 0;
+                    actual.NativeTags[GameTag.DEFENDING] = 1;
+                    defending = actual;
+                    if (!checkedTargets.Add(actual.Id)) break;
+                }
 
 				if (g.History)
 				{
@@ -216,8 +229,8 @@ namespace SabberStoneCore.Actions
 				return true;
 			};
 
-		private static Func<Controller, ICharacter, bool, bool, bool> AttackPhase
-			=> delegate (Controller c, ICharacter source, bool noExhaustion, bool forcedAttack)
+		private static Func<Controller, ICharacter, ICharacter, bool, bool, bool> AttackPhase
+			=> delegate (Controller c, ICharacter source, ICharacter defending, bool noExhaustion, bool forcedAttack)
 			{
 				using var resolution = c.Game.Resolution.Enter(ResolutionKind.AttackDamage, source.Id);
 				Game game = c.Game;
@@ -239,7 +252,11 @@ namespace SabberStoneCore.Actions
 
 				var target = (ICharacter) game.CurrentEventData.EventTarget;
                 game.Facts.CombatTarget(target);
-				// Redirection changes event data, not the original defender's engine flags.
+                if (game.CurrentEventData.ForgetfulRedirected && defending != target)
+                {
+                    defending.NativeTags[GameTag.DEFENDING] = 0;
+                    target.NativeTags[GameTag.DEFENDING] = 1;
+                }
 				if (game.History && game.PowerHistory.CurrentBlock?.Target != target.Id)
 				{
 					int original = game.PowerHistory.CurrentBlock?.Target ?? 0;
@@ -293,10 +310,14 @@ namespace SabberStoneCore.Actions
                     neighbor.TakeDamage(source, sourceAttack);
                 }
 
-				if (minion != null && minion.HasStealth)
+				if (minion != null && minion.HasStealth && !PermanentStealthRules.Keeps(minion))
 				{
 					minion.HasStealth = false;
 				}
+
+                if (game.CurrentEventData.ForgetfulRedirected && target is Minion defender
+                    && targetAttack > 0 && defender.HasStealth && !PermanentStealthRules.Keeps(defender))
+                    defender.HasStealth = false;
 
 				// remove durability from weapon if hero attack
 				if (hero?.Weapon != null && !hero.Weapon.IsImmune)

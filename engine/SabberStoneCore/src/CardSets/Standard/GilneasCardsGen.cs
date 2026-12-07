@@ -205,8 +205,8 @@ namespace SabberStoneCore.CardSets.Standard
 			cards.Add("GIL_571", new CardDef(new Dictionary<PlayReq, int>() {{PlayReq.REQ_NUM_MINION_SLOTS,1},{PlayReq.REQ_FRIENDLY_MINIONS_OF_RACE_DIED_THIS_GAME,20}}, new Power
 			{
 				// TODO Test: Witching Hour_GIL_571
-				PowerTask = ComplexTask.SummonRandomMinionThatDied(SelfCondition.IsRace(Race.BEAST))
-			}));
+				PowerTask = ComplexTask.SummonRandomMinionThatDied(Race.BEAST)
+			}) { Configure = card => card.ConsumesHistory = true });
 
 			// ------------------------------------------ SPELL - DRUID
 			// [GIL_637] Ferocious Howl - COST:3
@@ -1594,7 +1594,7 @@ namespace SabberStoneCore.CardSets.Standard
 					{
 						game.DeathProcessingAndAuraUpdate();
 						new DamageTask(2, EntityType.ALLMINIONS_NOSOURCE).Process(game, controller, source, target);
-						if (++waves < 14 && game.DeadMinions.Count > 0)
+						if (++waves < ComplexTask.DeathTriggeredDamageWaveLimit && game.DeadMinions.Count > 0)
 							game.TaskQueue.Enqueue(wave, controller, source, target, separateActivation: true);
 					});
 					wave.Process(g, c, s, t, stack);

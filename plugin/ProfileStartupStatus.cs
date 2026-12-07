@@ -29,6 +29,27 @@ internal static class ProfileStartupStatus
         if (File.Exists(path + ".tmp")) File.Delete(path + ".tmp");
     }
 
+    // #197: the launcher's wait loop reads this file while it is being written, so it appears whole or not
+    // at all: the side file lands first, then the swap. The side file is unique per write and created
+    // exclusively (FileMode.CreateNew), so a stale or planted "<name>.tmp" — including a symlink — is never
+    // truncated or followed; a crash mid-write leaves only an unrelated uniquely named file behind.
+    internal static void WriteLaunchMarker(string path, string text)
+    {
+        string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            using (var writer = new StreamWriter(stream, new System.Text.UTF8Encoding(false)))
+            {
+                writer.Write(text);
+                writer.Flush();
+            }
+            if (File.Exists(path)) File.Replace(temporary, path, null);
+            else File.Move(temporary, path);
+        }
+        catch { try { File.Delete(temporary); } catch (IOException) { } catch (UnauthorizedAccessException) { } throw; }
+    }
+
     internal static void WriteBound(string reports, string runId, string slotId, string profilePath)
     {
         if (!Guid.TryParseExact(runId, "D", out _) || string.IsNullOrEmpty(slotId))

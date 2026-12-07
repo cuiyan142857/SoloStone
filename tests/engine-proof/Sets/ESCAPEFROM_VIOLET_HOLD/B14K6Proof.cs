@@ -60,7 +60,7 @@ internal static class B14K6JailProof
     }
     // repeat-effects/shadow-rounds-{cast-history,chain-termination,damage}.yaml STILL-UNPINNED.
     // Sources: tier C wiki.gg/Shadow_Rounds and Defile; tier D pinned export; tier E reveal/loop reports.
-    // Owner approved fallback: 50 total damage applications, including initial hit; final deaths still settle.
+    // Defile's offline fallback for #413: 14 total hits, including initial hit; final deaths still settle.
     private static void Unpinned_ShadowRoundsChainTermination(Game original,Controller ignored,string id)
     {
         foreach(bool portalFirst in new[]{false,true})
@@ -83,21 +83,48 @@ internal static class B14K6JailProof
             Core2026Proof.Check(shield ? first.Zone==p.Opponent.BoardZone && !first.HasDivineShield && other.Zone==p.Opponent.BoardZone : p.Opponent.BoardZone.IsEmpty,"surviving shield stops; deaths continue");
             Core2026Proof.Check(g.HistoryFacts.Query.Plays().Count(f=>f.DbfId==Cards.FromId(id).AssetId)==1,"one player spell play for entire chain");
         }
-        var loop=New(original.Seed);var owner=loop.Player1;
-        var blood=Summon(owner.Opponent,"TLC_234");
-        Saved(loop,next=>{
-            Spell source=null;
-            for(int cast=1;cast<=2;cast++)
+        foreach (string form in new[] { "TLC_234", "TLC_234t" })
+        {
+            var loop = New(original.Seed);
+            Summon(loop.Player2, form);
+            var followUp = Add(loop.Player1, id);
+            Saved(loop, next =>
             {
-                var victim=next.Player2.BoardZone.Single();
-                if(cast==1)source=(Spell)Play(next,next.Player1,id,victim);
-                else { Generic.CastSpell(next.Player1,next,source,victim,0);next.DeathProcessingAndAuraUpdate(); }
-                Core2026Proof.Check(next.Player2.GraveyardZone.Count(c=>c.Card.Id=="TLC_234"||c.Card.Id=="TLC_234t")==50*cast
-                    && next.Player2.BoardZone.Count==1 && next.DeadMinions.Count==0,"50-hit cap settles last reciprocal Deathrattle; fresh budget next cast");
-                Core2026Proof.Check(!PayloadRules.Entries(source).Any() && next.HistoryFacts.Query.Plays().Count(f=>f.DbfId==source.Card.AssetId)==1,
-                    "saved invocation budget retired; effect recast adds no player play");
-            }
-        });
+                var player = next.Player1;
+                var opponent = next.Player2;
+                int deaths = 0, limit = 14;
+                TriggerManager.TriggerHandler guard = _ => Core2026Proof.Check(++deaths <= limit, "Shadow Rounds exceeded its wave limit");
+                next.TriggerManager.DeathTrigger += guard;
+                try
+                {
+                    var source = (Spell)Play(next, player, id, opponent.BoardZone.Single());
+                    AssertResolved(source, 1);
+                    var survivor = opponent.BoardZone.Single();
+                    Core2026Proof.Check(player.Options().Any(task => task.Source?.Id == followUp.Id && task.Target?.Id == survivor.Id),
+                        "next options can target the final replacement");
+
+                    limit += 14;
+                    Generic.CastSpell(player, next, source, survivor, 0);
+                    next.DeathProcessingAndAuraUpdate();
+                    AssertResolved(source, 1);
+
+                    limit += 14;
+                    var second = (Spell)next.IdEntityDic[followUp.Id];
+                    PlayEntity(next, player, second, opponent.BoardZone.Single());
+                    AssertResolved(second, 2);
+                }
+                finally { next.TriggerManager.DeathTrigger -= guard; }
+
+                void AssertResolved(Spell source, int playerCasts)
+                {
+                    Core2026Proof.Check(deaths == limit && opponent.BoardZone.Single().Card.Id == form && next.DeadMinions.Count == 0,
+                        "14-hit cap settles final Deathrattle with a fresh budget each cast");
+                    Core2026Proof.Check(!PayloadRules.Entries(source).Any()
+                        && next.HistoryFacts.Query.Plays().Count(f => f.DbfId == source.Card.AssetId) == playerCasts,
+                        "invocation budget retired and effect recasts add no player plays");
+                }
+            });
+        }
         var sample=New(original.Seed);var p1=sample.Player1;var target=Summon(p1.Opponent,"CS2_231");
         var candidates=new[]{Summon(p1.Opponent,"CS2_182"),Summon(p1.Opponent,"CS2_200"),Summon(p1.Opponent,"CS2_172")};
         foreach(var m in candidates)m.BaseHealth=20;

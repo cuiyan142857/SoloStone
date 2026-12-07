@@ -109,13 +109,25 @@ internal static class NativeGameplayDrag
     {
         var game = GameState.Get(); var choice = game?.GetFriendlyEntityChoices();
         var entity = game?.GetEntity(id); var input = InputManager.Get(); var universal = UniversalInputManager.Get();
-        if (!available || choice?.ChoiceType != CHOICE_TYPE.TARGET || choice.CountMin != 1 || choice.CountMax != 1
-            || !game.IsInChoiceMode() || entity?.GetTag(GAME_TAG.ZONE) != 3
-            || !game.CanTargetCardsInHand() || !game.IsChoice(entity)
+        if (!available || choice == null || choice.CountMin != 1 || choice.CountMax != 1
+            || !game.IsInChoiceMode() || entity == null || !game.IsChoice(entity)
             || input == null || !input.IsInputEnabled() || !input.PermitDecisionMakingInput()
             || universal == null || universal.IsDialogActive() || universal.IsTouchMode())
-            throw new InvalidOperationException("Hand TARGET choice input blocked (requires mouse mode)");
-        return EntityPoint(id);
+            throw new InvalidOperationException("Choice input blocked (requires mouse mode)");
+        if (choice.ChoiceType == CHOICE_TYPE.TARGET)
+        {
+            if (entity.GetTag(GAME_TAG.ZONE) == 3 && !game.CanTargetCardsInHand())
+                throw new InvalidOperationException("Hand TARGET choice input blocked");
+            return EntityPoint(id);
+        }
+        if (choice.ChoiceType != CHOICE_TYPE.GENERAL)
+            throw new InvalidOperationException("Choice type has no single-click input");
+        var card = entity.GetCard();
+        var actor = card?.GetActor();
+        if (actor == null || !card.gameObject.activeInHierarchy || !actor.gameObject.activeInHierarchy)
+            throw new InvalidOperationException("Choice has no visible actor");
+        Vector2 point = NativePlaytest.Point(actor.GetCollider());
+        return new Vector3(point.x * Screen.width / 1280f, (720f - point.y) * Screen.height / 720f, 0);
     }
     private static Vector3 BoardPoint(int position)
     {

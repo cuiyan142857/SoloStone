@@ -26,6 +26,8 @@ namespace SabberStoneCore.Model.Zones
 		public const int StartingCards = 30;
 		public const int DeckMaximumCapcity = 99;
 
+        internal readonly List<Auras.Aura> Auras = new List<Auras.Aura>();
+
         public override int FreeSpace => DeckMaximumCapcity - _count;
 
         public override void MoveTo(IPlayable entity, int zonePosition = -1)
@@ -33,6 +35,24 @@ namespace SabberStoneCore.Model.Zones
             // Historical field snapshots retain the old 60-slot backing array.
             if (_entities.Length < DeckMaximumCapcity) Array.Resize(ref _entities, DeckMaximumCapcity);
             base.MoveTo(entity, zonePosition);
+            for (int i = Auras.Count - 1; i >= 0; i--)
+                Auras[i].EntityAdded(entity);
+        }
+
+        public override IPlayable Remove(IPlayable entity)
+        {
+            var removed = base.Remove(entity);
+            for (int i = Auras.Count - 1; i >= 0; i--)
+                Auras[i].EntityRemoved(entity);
+            return removed;
+        }
+
+        public override IPlayable Remove(int index)
+        {
+            var removed = base.Remove(index);
+            for (int i = Auras.Count - 1; i >= 0; i--)
+                Auras[i].EntityRemoved(removed);
+            return removed;
         }
 
         /// <summary>Capacity is checked before allocation; generated deck identities stay hidden.</summary>
@@ -73,11 +93,10 @@ namespace SabberStoneCore.Model.Zones
 			if (cardToDraw != null)
 				return Remove(cardToDraw);
 
-			if (DrawWithRandom)
-				return Remove(Game.Random.Next(Count));
-
-			return Remove(Count - 1);
+			return Remove(NextDrawIndex());
 		}
+
+		internal int NextDrawIndex() => DrawWithRandom ? Game.Random.Next(Count) : Count - 1;
 
 		public override bool IsFull => _count >= DeckMaximumCapcity;
 

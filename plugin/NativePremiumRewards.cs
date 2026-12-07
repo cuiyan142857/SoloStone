@@ -116,7 +116,7 @@ internal sealed class NativePremiumRewards : ILocalTierRewardStep
             {
                 var model = new RewardItemDataModel { ItemType = RewardItemType.CARD,
                     ItemId = GameUtils.TranslateCardIdToDbId(item.Id), Quantity = item.Count };
-                if (model.ItemId <= 0 || !RewardUtils.InitializeRewardItemDataModel(model, TAG_RARITY.INVALID, (TAG_PREMIUM)item.Premium, out string reason))
+                if (model.ItemId <= 0 || !NativeClientApi.InitializeReward(model, TAG_RARITY.INVALID, (TAG_PREMIUM)item.Premium, out string reason))
                     throw new InvalidOperationException("Premium reward card unavailable: " + item.Id);
                 nativeItems.Add(model);
                 boundItems.Add(model);

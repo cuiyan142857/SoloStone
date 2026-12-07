@@ -61,7 +61,8 @@ namespace SabberStoneCore.Actions
 
 				// play block
 				if (game.History)
-					game.PowerHistory.Add(PowerHistoryBuilder.BlockStart(BlockType.PLAY, heroPower.Id, "", 0, target?.Id ?? 0));
+					game.PowerHistory.Add(PowerHistoryBuilder.BlockStart(BlockType.PLAY, heroPower.Id, "",
+						heroPower.ChooseOne && chooseOne > 0 && !UsesChooseBoth(heroPower) ? chooseOne - 1 : 0, target?.Id ?? 0));
 
 				game.Log(LogLevel.INFO, BlockType.ACTION, "HeroPowerBlock", !game.Logging? "":$"Play HeroPower {heroPower}[{heroPower.Card.Id}]{(target != null ? $" targeting {target}" : "")}.");
 
@@ -73,8 +74,15 @@ namespace SabberStoneCore.Actions
                 }
 
 				game.TaskQueue.StartEvent();
-				heroPower.ActivateTask(PowerActivation.POWER, target, chooseOne);
-				game.ProcessTasks();
+				RepeatRules.BeginHeroPowerEffect(c);
+				try
+				{
+					var blade = BasicHeroPowerRules.EquippedPoisonedBlade(c);
+					heroPower.ActivateTask(PowerActivation.POWER, target, chooseOne);
+					game.ProcessTasks();
+					BasicHeroPowerRules.ApplyPoisonedBlade(game, c, heroPower, blade);
+				}
+				finally { RepeatRules.EndHeroPowerEffect(c); }
 				game.TaskQueue.EndEvent();
 
 				game.DeathProcessingAndAuraUpdate();

@@ -152,6 +152,7 @@ internal static partial class Program
                 Expect(shifts.All(e => e.TagChange.Value == right.Single(m => m.Id == e.TagChange.Entity).ZonePosition + 1),
                     "neighbours shift to final slots");
             }
+            CheckPlayAdmission(capture, name);
             capture.SerializeAll();
             cases++;
         }

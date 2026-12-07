@@ -19,7 +19,7 @@ internal static class ObjectivesProof
         {
             var g = HeroDivineShieldProof.NewGame(history); var p = g.Player1;
             var first = Install(p, "BE_085"); var second = Install(p, "BE_085");
-            Core2026Proof.Check(p.SecretZone.Count(s => s.Card.Id == "BE_085") == 2 && p.SecretZone.OccupiedSecretSlots == 0, "independent public objectives");
+            Core2026Proof.Check(p.SecretZone.Count(s => s.Card.Id == "BE_085") == 2 && p.SecretZone.OccupiedSecretSlots == 2, "independent public objectives");
             End(g); Core2026Proof.Check(first[GameTag.QUEST_PROGRESS] == 0, "opponent start never ticks"); End(g);
             Core2026Proof.Check(first[GameTag.QUEST_PROGRESS] == 1, "first subsequent owner start");
             foreach (var branch in new[] { g.CloneExact(history), Game.LoadSnapshot(g.SaveSnapshot()), g })

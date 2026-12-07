@@ -19,7 +19,7 @@ internal static class KeywordsCfaProof
     internal static void Run()
     {
         // Metadata-only Fabled deck: no unimplemented card effects are played or registered by this fixture.
-        using var stream = new GZipStream(File.OpenRead("data/carddb/37.0.0.254477/cards.json.gz"), CompressionMode.Decompress);
+        using var stream = new GZipStream(File.OpenRead(ClientTestInputs.CardDatabase), CompressionMode.Decompress);
         using var export = JsonDocument.Parse(stream);
         var definitions = export.RootElement.GetProperty("cards").EnumerateArray().ToDictionary(c => c.GetProperty("cardId").GetString());
         var ids = FabledRules.ExpandForDeckbuilding(new[] { "TIME_609" }).Concat(Enumerable.Repeat("CS2_182", 27)).ToArray();

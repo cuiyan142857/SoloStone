@@ -631,9 +631,12 @@ namespace SabberStoneCore.CardSets.Standard
 			// --------------------------------------------------------
 			cards.Add("DRG_318", new CardDef(new Power
 			{
-				// TODO [DRG_318] Breath of Dreams && Test: Breath of Dreams_DRG_318
-				//PowerTask = null,
-				//Trigger = null,
+				// Draw a card. If you're holding a Dragon, gain an empty Mana Crystal.
+				// The draw resolves first, so a drawn Dragon satisfies the held-Dragon check (Card.IsRace, dual-type aware).
+				PowerTask = ComplexTask.Create(
+					new DrawTask(),
+					new ConditionTask(EntityType.SOURCE, SelfCondition.IsDragonInHand),
+					new FlagTask(true, new ManaCrystalEmptyTask(1)))
 			}));
 
 		}

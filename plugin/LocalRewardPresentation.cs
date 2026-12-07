@@ -161,6 +161,13 @@ internal static class LocalRewardPresentation
         string screen, bool gameplayScene) =>
         readyContext && !hasPendingReward && !hasPendingMatch && screen == "Menu" && gameplayScene;
 
+    // Adventure's native rest scale is 10 on desktop. Keep its 70% result as the rest ceiling in Modes too.
+    internal static float RunRewardScale(float restX, float restY, float restZ)
+    {
+        float rest = Math.Max(Math.Abs(restX), Math.Max(Math.Abs(restY), Math.Abs(restZ)));
+        return rest > 10f ? 7f / rest : 0.7f;
+    }
+
     internal const string NoItemsPopupPrefix = "LOCAL_REWARD_NO_ITEMS_", DetailsPopupPrefix = "LOCAL_RESULTS_DETAILS_";
     internal const string DetailedResultsId = "results.detailed", DetailedCloseId = "results.detailed.close",
         RewardsContinueId = "rewards.continue", DetailedResultsLabel = "DETAILED RESULTS",

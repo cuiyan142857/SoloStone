@@ -25,7 +25,9 @@ string json = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "fixtures/
 RecipeLibrary Fresh() => RecipeLibrary.LoadText(json);
 var shipped = RecipeLibrary.Load(path);
 Check(shipped.Validate().Count == 0, "shipped library validates");
-Check(shipped.Recipes.Count + shipped.Withheld.Count == 72, "all 72 shipped recipes accounted for");
+Check(shipped.Recipes.Count + shipped.Withheld.Count == 84, "all 84 shipped recipes accounted for");
+Check(shipped.Recipes.Count(r => !r.IsClassic) + shipped.Withheld.Count(r => !r.IsClassic) == 72, "72 Standard recipes");
+Check(shipped.Recipes.Count(r => r.IsClassic) == 12 && shipped.Withheld.Count(r => r.IsClassic) == 0, "12 active Classic recipes");
 Check(shipped.Withheld.All(r => r.Pending != null && r.Pending.Waiting && r.Pending.Fallback == null
     && shipped.IsWithheld(r.Id) && !shipped.HasRecipe(r.Id)), "withheld recipes wait without a fallback and are not active");
 Check(shipped.Recipes.All(r => !shipped.IsWithheld(r.Id)), "active recipes are not withheld");
@@ -72,14 +74,26 @@ Check(shipped.Recipes.Select(recipe => recipe.Id).Distinct().Count() == shipped.
 // either may be the one in play. The data carries nothing else (no dead guide fields).
 {
     var rawRecipes = JsonNode.Parse(File.ReadAllText(path))!["recipes"]!.AsArray();
-    Check(rawRecipes.Count == 72, "guide check reads all 72 recipes");
-    var everyName = Cards.All.Where(card => card.Collectible && !string.IsNullOrWhiteSpace(card.Name)).Select(card => card.Name).Distinct(StringComparer.Ordinal).ToArray();
+    Check(rawRecipes.Count == 84, "guide check reads all 84 recipes");
+    string CardDisplayName(string id)
+    {
+        var card = RecipeLibrary.FindCard(id) ?? throw new Exception("Unknown recipe card: " + id);
+        if (!string.IsNullOrWhiteSpace(card.Name)) return card.Name;
+        if (id.StartsWith("VAN_", StringComparison.Ordinal))
+        {
+            string baseId = id.Substring(4);
+            foreach (string candidate in new[] { baseId, "CORE_" + baseId, "LEGACY_" + baseId })
+                if (RecipeLibrary.FindCard(candidate) is { Name: var name } && !string.IsNullOrWhiteSpace(name)) return name;
+        }
+        throw new Exception("Missing card display name: " + id);
+    }
+    var everyName = Cards.All.Concat(LocalDecks.ClassicLedger.Value.Values).Where(card => card.Collectible && !string.IsNullOrWhiteSpace(card.Name)).Select(card => card.Name).Distinct(StringComparer.Ordinal).ToArray();
     IEnumerable<string> Aliases(string name) => name.Contains(", ") ? new[] { name, name[..name.IndexOf(", ", StringComparison.Ordinal)] } : new[] { name };
     HashSet<string> DeckNames(JsonNode list)
     {
         var ids = list["cards"]!.AsArray().Select(row => (string)row!["id"]!)
             .Concat((list["sideboards"]?.AsArray() ?? new JsonArray()).SelectMany(board => board!["cards"]!.AsArray().Select(row => (string)row!["id"]!)));
-        return ids.SelectMany(id => Aliases(Cards.FromId(id).Name)).ToHashSet(StringComparer.Ordinal);
+        return ids.SelectMany(id => Aliases(CardDisplayName(id))).ToHashSet(StringComparer.Ordinal);
     }
     System.Text.RegularExpressions.MatchCollection Mentions(string text, string name) => System.Text.RegularExpressions.Regex.Matches(text,
         "(?<![\\w'])" + System.Text.RegularExpressions.Regex.Escape(name) + "(?![\\w'])", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
@@ -106,7 +120,7 @@ Check(shipped.Recipes.Select(recipe => recipe.Id).Distinct().Count() == shipped.
                 .SelectMany(name => Mentions(text, name).Select(match => (Name: name, match.Index, End: match.Index + match.Length)))
                 .Where(hit => !own.Any(span => span.Index <= hit.Index && hit.End <= span.End)).Select(hit => hit.Name).Distinct().ToArray();
             // The card pictures come from the same text: each page's list is the deck's cards that page names, in order, at most five.
-            var listed = guide[field == "strategy" ? "strategyCards" : "keepCards"]!.AsArray().Select(node => Cards.FromId((string)node!).Name).ToArray();
+            var listed = guide[field == "strategy" ? "strategyCards" : "keepCards"]!.AsArray().Select(node => CardDisplayName((string)node!)).ToArray();
             string scanned = field == "strategy" ? text : string.Join(" ", System.Text.RegularExpressions.Regex.Split(text, @"(?<=\.)\s+").Where(sentence => sentence.StartsWith("Keep") || sentence.StartsWith("Always keep")));
             var mentioned = listed.Where(name => !Aliases(name).Any(form => Mentions(scanned, form).Count > 0)).ToArray();
             // A card the page tells you to return must never be shown as a keep, whatever else the Keep sentences say about it.
@@ -189,6 +203,18 @@ Bad(r => r.Tag = "popular", "invalid tag");
 Bad(r => r.Style = "defensive", "invalid style");
 BadJson(root => root["recipes"]![0]!["tag"] = "popular", "invalid tag JSON");
 BadJson(root => root["recipes"]![0]!["style"] = "defensive", "invalid style JSON");
+BadJson(root => root["recipes"]![0]!["format"] = "Wild", "unsupported recipe format JSON");
+BadJson(root => root["recipes"]![0]!["format"] = 3, "non-string recipe format JSON");
+Bad(r => r.Format = "Wild", "unsupported recipe format");
+var badClassicBase = shipped.Recipes.First(r => r.IsClassic);
+var badClassicSideboard = RecipeLibrary.Load(path);
+var classicWithBoard = badClassicSideboard.Recipes.Single(r => r.Id == badClassicBase.Id);
+classicWithBoard.Sideboards.Add(new RecipeSideboard { Owner = DeckbuildingRules.Beatrix, Cards = new() { new RecipeCard { Id = "VAN_CS2_024", Count = 1 } } });
+Check(badClassicSideboard.Validate(classicWithBoard).Any(e => e.Contains("sideboards")), "Classic recipe with sideboards rejected");
+var badClassicCard = RecipeLibrary.Load(path);
+var classicWithStandard = badClassicCard.Recipes.Single(r => r.Id == badClassicBase.Id);
+classicWithStandard.Cards[0].Id = "CORE_CS2_024";
+Check(badClassicCard.Validate(classicWithStandard).Any(e => e.Contains("Classic pool")), "Classic recipe holding non-VAN card rejected");
 Bad(r => r.Hero = "HERO_01", "class hero mismatch");
 Bad(r => r.Hero = "HERO_99", "unknown hero");
 Bad(r => r.Cards[0].Id = "NO_SUCH_CARD", "unregistered card");

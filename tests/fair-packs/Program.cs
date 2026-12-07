@@ -2,10 +2,20 @@ using System.Text.Json;
 using SabberStoneCore.Enums;
 using SabberStoneCore.Model;
 
+// The pack harness controls the same availability input the plugin receives from startup and the picker.
+internal static class ClassicCompatibility
+{
+    internal static bool Enabled = true;
+}
+
 static class Program
 {
     const ulong Seed = 0x534f4c4f53544f4eUL;
     static readonly string[] PreBE = { "EMERALD_DREAM", "THE_LOST_CITY", "TIME_TRAVEL", "CATACLYSM", "ESCAPEFROM_VIOLET_HOLD" };
+    static IEnumerable<string> WithInstalledPacks(IEnumerable<string> standardTypes) =>
+        Cards.All.Any(c => c.Id == "VAN_EX1_298" && c.Collectible)
+            ? standardTypes.Append(FairPackRules.Classic) : standardTypes;
+
     static int Cap(string id) => Cards.FromId(id).Rarity == Rarity.LEGENDARY ? 1 : 2;
     static void Check(bool value, string message) { if (!value) throw new Exception(message); }
     static void Reject(Action action)
@@ -22,6 +32,12 @@ static class Program
         RandomSequences();
         Calibration();
         Manifest();
+        var available = FairPackRules.PackTypes.ToArray();
+        ClassicCompatibility.Enabled = false;
+        Check(FairPackRules.PackTypes.SequenceEqual(available.Where(type => type != FairPackRules.Classic)) &&
+            !FairPackRules.IsKnown(FairPackRules.Classic) && FairPackRules.KnownStoredType(FairPackRules.Classic),
+            "losing Classic after the catalog loads keeps Standard packs available and Classic receipts valid");
+        ClassicCompatibility.Enabled = true;
         SignatureCapabilities();
         PackExclusions();
         ActiveMeta();
@@ -96,14 +112,14 @@ static class Program
         var active = policy.PackEligibleSets.Where(s => s != "CORE").ToHashSet();
         var types = new[] { "STANDARD" }.Concat(manifest.RootElement.GetProperty("knownSets").EnumerateArray()
             .Select(s => s.GetString()!).Where(active.Contains)).ToArray();
-        Check(types.SequenceEqual(FairPackRules.PackTypes), "Active types in policy order");
+        Check(WithInstalledPacks(types).SequenceEqual(FairPackRules.PackTypes), "Active types in policy order");
         Check(types.SequenceEqual(new[] { "STANDARD" }.Concat(PreBE)) && policy.ActiveMetaId == "violet-hold",
             "Real pool selects STANDARD plus five pre-BE expansion sets");
         Check(types.All(t => FairPackRules.NativeBoosterId(t) == manifest.RootElement.GetProperty("boosters").GetProperty(t).GetInt32()), "Native pack art IDs");
         const string canonicalMeta = "violet-hold\nEMERALD_DREAM,THE_LOST_CITY,TIME_TRAVEL,CATACLYSM,ESCAPEFROM_VIOLET_HOLD\nESCAPEFROM_VIOLET_HOLD\n";
         Check(FairPackRules.MetaHash == Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(canonicalMeta))).ToLowerInvariant(),
             "Meta hash pins canonical active meta");
-        Check(FairPackRules.IsKnown("LEGACY") && !FairPackRules.PackTypes.Contains("LEGACY") && FairPackRules.NativeBoosterId("LEGACY") == 1, "Legacy only routed");
+        Check(FairPackRules.IsKnown("LEGACY") && !FairPackRules.PackTypes.Contains("LEGACY") && FairPackRules.NativeBoosterId("LEGACY") == 23, "Legacy only routed");
         Check(FairPackRules.NewestSet == policy.NewestSet && FairPackRules.NewestSet == "ESCAPEFROM_VIOLET_HOLD", "Newest reward set comes from real pool");
         Check(!FairPackRules.IsKnown(null) && !FairPackRules.IsKnown("standard"), "Exact type identity");
         var union = types.Skip(1).SelectMany(t => FairPackRules.Eligible(t, 1)).Select(c => c.Id).Order().ToArray();
@@ -158,17 +174,17 @@ static class Program
     {
         // Reverse meta order to prove policy release order wins.
         var pre = FairPackRules.LoadCatalogue("violet-hold", PreBE.Reverse().Append("CORE"), "ESCAPEFROM_VIOLET_HOLD");
-        Check(pre.PackTypes.SequenceEqual(new[] { "STANDARD" }.Concat(PreBE)), "Pre-BE pack types");
+        Check(pre.PackTypes.SequenceEqual(WithInstalledPacks(new[] { "STANDARD" }.Concat(PreBE))), "Pre-BE pack types");
         Check(pre.NewestSet == "ESCAPEFROM_VIOLET_HOLD" && !pre.IsKnown("BE"), "Pre-BE newest and inactive BE");
         Check(pre.Eligible("STANDARD", 1).Count == 862 && !pre.Eligible("STANDARD", 1).Any(c => c.Id.StartsWith("BE_")), "Pre-BE Standard excludes BE cards");
         var union = PreBE.SelectMany(t => pre.Eligible(t, 1)).Select(c => c.Id).Order().ToArray();
         Check(union.SequenceEqual(pre.Eligible("STANDARD", 1).Select(c => c.Id)), "Pre-BE active Standard union");
         Reject(() => pre.NativeBoosterId("BE"));
         Reject(() => pre.Eligible("BE", 1));
-        Check(pre.IsKnown("LEGACY") && pre.NativeBoosterId("LEGACY") == 1, "Pre-BE Legacy routing retained");
+        Check(pre.IsKnown("LEGACY") && pre.NativeBoosterId("LEGACY") == 23, "Pre-BE Legacy routing retained");
         Reject(() => pre.Eligible("LEGACY", 1));
         var be = FairPackRules.LoadCatalogue("black-empire", new[] { "BE", "CORE" }.Concat(PreBE.Reverse()), "BE");
-        Check(be.PackTypes.SequenceEqual(new[] { "STANDARD" }.Concat(PreBE).Append("BE")), "BE pack types in policy order");
+        Check(be.PackTypes.SequenceEqual(WithInstalledPacks(new[] { "STANDARD" }.Concat(PreBE).Append("BE"))), "BE pack types in policy order");
         Check(be.IsKnown("BE") && be.NewestSet == "BE" && be.NativeBoosterId("BE") == 1057, "BE active and newest");
         Check(be.Eligible("BE", 1).Count == 133 && be.Eligible("STANDARD", 1).Count == 995, "BE Standard union");
         Check(be.Eligible("STANDARD", 1).Select(c => c.Id).Except(union).Order()
@@ -240,10 +256,10 @@ static class Program
         using var premiumGolden = JsonDocument.Parse(Resource("FairPackGoldenV2.json"));
         var states = new[] { new FairPackCounters(), new FairPackCounters { PacksOpened = 9, PacksSinceLegendary = 9, PacksSinceEpic = 9 },
             new FairPackCounters { PacksOpened = 100, PacksSinceLegendary = 12, PacksSinceEpic = 4, FirstLegendaryReceived = true } };
-        for (int i = 0; i < FairPackRules.PackTypes.Count; i++)
+        var standardTypes = FairPackRules.PackTypes.Where(t => t != FairPackRules.Classic).ToArray();
+        foreach (string type in standardTypes)
         {
-            string type = FairPackRules.PackTypes[i];
-            string key = type == "STANDARD" ? type + ":" + string.Join(",", FairPackRules.PackTypes.Skip(1)) : type;
+            string key = type == "STANDARD" ? type + ":" + string.Join(",", standardTypes.Skip(1)) : type;
             var expected = golden.RootElement.GetProperty(key).EnumerateArray().Select(r => r.GetString()).ToArray();
             for (int scenario = 0; scenario < states.Length; scenario++)
             {
@@ -326,6 +342,10 @@ static class Program
         var targets = new[] { .015, .02, .05, .12, .10 };
         for (int bucket = 0; bucket < 5; bucket++) {
             long total = qualityCounts[bucket, 0] + qualityCounts[bucket, 1] + qualityCounts[bucket, 3];
+            if (!pool.Keys.Any(id => QualityBucket(id) == bucket)) {
+                Check(total == 0, "Ineligible premium bucket " + bucket);
+                continue;
+            }
             Rate(qualityCounts[bucket, 1], total, targets[bucket], "Golden bucket " + bucket);
             if (bucket == 4) Rate(qualityCounts[bucket, 3], total, 1.0 / 6, "Signature");
         }

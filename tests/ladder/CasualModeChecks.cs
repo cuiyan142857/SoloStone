@@ -105,6 +105,14 @@ internal static class CasualModeChecks
             Check(!rankedReceipt.Casual && rankedReceipt.HasRank && rankedReceipt.SeasonGamesBefore == 1 && rankedReceipt.SeasonGamesAfter == 2,
                 "ranked receipt after Casual games counts ranked games only");
 
+            var classic = new LocalMatchRecord { Id = "classic-receipt", Mode = CasualRules.ClassicRanked,
+                Result = "Won", DeckHero = history.Last().DeckHero, Ladder = history.Last().Ladder };
+            var mixed = history.Concat(new[] { classic }).ToArray();
+            var settledClassic = LocalResultsReceipt.FromHistory(mixed, classic);
+            Check(settledClassic.Classic && settledClassic.HasRank && settledClassic.SeasonGamesBefore == 0
+                && settledClassic.SeasonGamesAfter == 1 && !rankedReceipt.Classic,
+                "settled Classic and Standard receipts select their own medals and season counts");
+
             // Mode preference per save.
             Check(!p.PrefersCasual, "Standard is the default play mode");
             p.SetPreferredPlayMode(true);

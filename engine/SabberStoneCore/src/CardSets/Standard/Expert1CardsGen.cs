@@ -1069,7 +1069,7 @@ namespace SabberStoneCore.CardSets.Standard
 				Trigger = new Trigger(TriggerType.AFTER_PLAY_MINION)
 				{
 					SingleTask = ComplexTask.Create(
-						new ConditionTask(EntityType.EVENT_SOURCE, SelfCondition.IsNotDead, SelfCondition.IsNotUntouchable),
+						new ConditionTask(EntityType.EVENT_SOURCE, SelfCondition.IsStillInPlay),
 						new FlagTask(true, ComplexTask.Secret(
 							new DamageTask(4, EntityType.TARGET, true))))
 				}
@@ -1496,7 +1496,7 @@ namespace SabberStoneCore.CardSets.Standard
 				Trigger = new Trigger(TriggerType.AFTER_PLAY_MINION)
 				{
 					SingleTask = ComplexTask.Create(
-						new ConditionTask(EntityType.EVENT_SOURCE, SelfCondition.IsNotDead, SelfCondition.IsNotUntouchable),
+						new ConditionTask(EntityType.EVENT_SOURCE, SelfCondition.IsStillInPlay),
 						new FlagTask(true, ComplexTask.Secret(
 							new SummonCopyTask(EntityType.EVENT_SOURCE))))
 				}
@@ -1829,7 +1829,7 @@ namespace SabberStoneCore.CardSets.Standard
 				Trigger = new Trigger(TriggerType.AFTER_PLAY_MINION)
 				{
 					SingleTask = ComplexTask.Create(
-						new ConditionTask(EntityType.EVENT_SOURCE, SelfCondition.IsNotDead, SelfCondition.IsNotUntouchable),
+						new ConditionTask(EntityType.EVENT_SOURCE, SelfCondition.IsStillInPlay),
 						new FlagTask(true, ComplexTask.Secret(
 							new AddEnchantmentTask("EX1_379e", EntityType.EVENT_SOURCE))))
 				}
@@ -2043,7 +2043,8 @@ namespace SabberStoneCore.CardSets.Standard
 			cards.Add("EX1_350", new CardDef(new Power
 			{
 				Aura = new Aura(AuraType.CONTROLLER,
-					new Effect(GameTag.SPELLPOWER_DOUBLE, EffectOperator.ADD, 1))
+					new Effect(GameTag.SPELLPOWER_DOUBLE, EffectOperator.ADD, 1),
+					new Effect(GameTag.HERO_POWER_DOUBLE, EffectOperator.ADD, 1))
 			}));
 
 			// ---------------------------------------- MINION - PRIEST
@@ -2451,8 +2452,8 @@ namespace SabberStoneCore.CardSets.Standard
 			// --------------------------------------------------------
 			cards.Add("EX1_124", new CardDef(new Dictionary<PlayReq, int>() {{PlayReq.REQ_TARGET_TO_PLAY,0}}, new Power
 			{
-				PowerTask = new DamageTask(2, EntityType.TARGET),
-				ComboTask = new DamageTask(4, EntityType.TARGET)
+				PowerTask = new DamageTask(2, EntityType.TARGET, true),
+				ComboTask = new DamageTask(4, EntityType.TARGET, true)
 			}));
 
 			// ------------------------------------------ SPELL - ROGUE
@@ -2482,9 +2483,9 @@ namespace SabberStoneCore.CardSets.Standard
 			// --------------------------------------------------------
 			cards.Add("EX1_137", new CardDef(new Power
 			{
-				PowerTask = new DamageTask(2, EntityType.OP_HERO),
+				PowerTask = new DamageTask(2, EntityType.OP_HERO, true),
 				ComboTask = ComplexTask.Create(
-					new DamageTask(2, EntityType.OP_HERO),
+					new DamageTask(2, EntityType.OP_HERO, true),
 					new SetGameTagTask(GameTag.HEADCRACK_COMBO, 1, EntityType.SOURCE)),
 				Trigger = new Trigger(TriggerType.TURN_END)
 				{
@@ -2537,11 +2538,25 @@ namespace SabberStoneCore.CardSets.Standard
 			// [EX1_182] Pilfer - COST:1
 			// - Set: expert1, Rarity: common
 			// --------------------------------------------------------
-			// Text: Add a random card to your hand <i>(from your opponent's class)</i>.
-			// --------------------------------------------------------
 			cards.Add("EX1_182", new CardDef(new Power
 			{
-				PowerTask = ComplexTask.AddRandomOpClassCardToHand
+				PowerTask = ComplexTask.Create(
+					new CustomTask((game, controller, source, target, stack) =>
+					{
+						var pool = Cards.RandomPool(game, PoolDestination.Hand, source);
+						stack.Playables = System.Array.Empty<IPlayable>();
+						if (pool.Legacy)
+						{
+							new RandomCardTask(EntityType.OP_HERO).Process(game, controller, source, target, stack);
+							return;
+						}
+						var eligible = pool.WithoutSource(pool.All.Where(card => !pool.InClass(card, controller.HeroClass)
+							&& !pool.InClass(card, CardClass.NEUTRAL) && !card.IsQuest).ToArray(), source);
+						if (eligible.Count == 0) return;
+						stack.Playables = new[] { Entity.FromCard(controller, eligible.Choose(game.Random)) };
+						game.OnRandomHappened(true);
+					}),
+					new AddStackTo(EntityType.HAND))
 			}));
 
 			// ----------------------------------------- WEAPON - ROGUE
@@ -3432,10 +3447,24 @@ namespace SabberStoneCore.CardSets.Standard
 			// --------------------------------------------------------
 			cards.Add("EX1_407", new CardDef(new Dictionary<PlayReq, int>() {{PlayReq.REQ_MINIMUM_TOTAL_MINIONS,2}}, new Power
 			{
-				PowerTask = ComplexTask.Create(
-					new RandomTask(1, EntityType.ALLMINIONS),
-					new IncludeTask(EntityType.ALLMINIONS, new[] { EntityType.STACK }),
-					new DestroyTask(EntityType.STACK))
+				PowerTask = new FuncNumberTask(p =>
+				{
+					var minions = p.Controller.BoardZone.Interactable
+						.Concat(p.Controller.Opponent.BoardZone.Interactable)
+						.Where(m => !m.IsDead)
+						.ToArray();
+					if (minions.Length < 2) return 0;
+					if (p.Game.History) p.Game.PowerHistory.TargetRange(minions.Select(m => m.Id));
+					var survivor = minions[p.Game.Random.Next(minions.Length)];
+					p.Game.OnRandomHappened(true);
+					foreach (var minion in minions)
+						if (minion != survivor)
+						{
+							Actions.DeathContextRules.RecordDestroy(minion, p);
+							minion.Destroy();
+						}
+					return 0;
+				})
 			}));
 
 			// ---------------------------------------- SPELL - WARRIOR
@@ -4794,7 +4823,7 @@ namespace SabberStoneCore.CardSets.Standard
 			cards.Add("EX1_190", new CardDef(new Power
 			{
 				PowerTask = ComplexTask.SummonAllFriendlyDiedThisTurn()
-			}));
+			}) { Configure = card => card.ConsumesHistory = true });
 
 			// --------------------------------------- MINION - NEUTRAL
 			// [EX1_249] Baron Geddon - COST:7 [ATK:7/HP:5]

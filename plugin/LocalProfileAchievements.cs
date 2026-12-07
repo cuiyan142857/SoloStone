@@ -189,6 +189,55 @@ public sealed partial class LocalProfile
         }
     }
 
+    private void BackfillDungeonRunFeats()
+    {
+        var slot = data.Runs.FirstOrDefault(row => row.Definition == DungeonRunAchievements.Mode);
+        var ids = UnclaimedDungeonRunFeats(data, slot);
+        if (ids.Count == 0) return;
+        var next = Snapshot();
+        GrantDungeonRunFeats(next, ids);
+        Commit(next);
+    }
+
+    private static List<string> UnclaimedDungeonRunFeats(LocalProfileData profile, LocalRunSlot slot)
+    {
+        var ids = new List<string>();
+        if (slot == null) return ids;
+        var earned = new HashSet<string>(profile.DungeonRunFeatUnlocks.Select(row => row.Id), StringComparer.Ordinal);
+        void Add(string id) { if (earned.Add(id)) ids.Add(id); }
+
+        var classes = DungeonRunAchievements.Classes;
+        foreach (string name in classes)
+            if (DungeonRunAchievements.Clears(slot, name) > 0) Add(DungeonRunAchievements.ClassFeat(name));
+        if (classes.All(name => DungeonRunAchievements.Clears(slot, name) > 0)) Add(DungeonRunAchievements.AllClasses);
+        if (classes.Any(name => DungeonRunAchievements.Clears(slot, name) >= 3)) Add(DungeonRunAchievements.ThreeClears);
+
+        var run = slot.Run;
+        // The v1 slot only retains one full run. Paid reward receipts have no boss or tie history.
+        if (run == null || run.DebugRun || run.Status != "Won" || run.DefinitionVersion != 1 || run.Defeated.Count != 8
+            || !classes.Any(name => name.ToUpperInvariant() == run.Class && DungeonRunAchievements.Clears(slot, name) > 0)) return ids;
+        string boss = run.Defeated.Last();
+        if (!DungeonRunAchievements.Bosses.Any(row => row.Id == boss) || run.BossesFought.LastOrDefault() != boss) return ids;
+        // In a won run, each selected encounter ended in either a win or a tie. Interruptions reuse the same selection.
+        int wins = 0;
+        foreach (string fought in run.BossesFought)
+            if (wins < run.Defeated.Count && fought == run.Defeated[wins]) wins++;
+        if (wins != run.Defeated.Count) return ids;
+
+        Add(DungeonRunAchievements.BossFeat(boss));
+        if (DungeonRunAchievements.Bosses.All(row => earned.Contains(DungeonRunAchievements.BossFeat(row.Id)))) Add(DungeonRunAchievements.AllBosses);
+        if (run.BossesFought.Count > wins) Add(DungeonRunAchievements.AfterTie);
+        return ids;
+    }
+
+    private static void GrantDungeonRunFeats(LocalProfileData next, List<string> ids)
+    {
+        if (ids.Count == 0) return;
+        string utc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
+        foreach (string id in ids)
+            next.DungeonRunFeatUnlocks.Add(new LocalDungeonRunFeatUnlock { Id = id, UnlockedUtc = utc });
+    }
+
     // An absent optional queue adopts only an old still-pending receipt, never acknowledged history.
     private static IEnumerable<string> AchievementToastIds(LocalProfileData profile)
     {
@@ -222,16 +271,31 @@ public sealed partial class LocalProfile
         return true;
     }
 
+    internal LocalAchievementGrantReceipt PendingNonMatchAchievementNotice
+    {
+        get
+        {
+            string id = PendingNonMatchAchievementNoticeId;
+            return id == null ? null : LocalAchievementGrantReceipt.FromCatalog(id);
+        }
+    }
+
     public bool AcknowledgeNonMatchAchievementNotice(string id)
     {
-        if (id != "the-complete-works" || !data.Achievements.Unlocks.Any(row => row.Id == id && row.Provenance == "Collection"))
+        bool collection = id == "the-complete-works" && data.Achievements.Unlocks.Any(row => row.Id == id && row.Provenance == "Collection");
+        var unlock = data.DungeonRunFeatUnlocks.SingleOrDefault(row => row.Id == id);
+        if (!collection && unlock == null)
             throw new InvalidOperationException("Unknown non-match achievement acknowledgement.");
-        if (data.PendingNonMatchAchievementNoticeId == null) return false;
-        if (data.PendingNonMatchAchievementNoticeId != id)
+        if (collection ? data.PendingNonMatchAchievementNoticeId == null : unlock.Shown) return false;
+        if (PendingNonMatchAchievementNoticeId != id)
             throw new InvalidOperationException("Non-match achievement acknowledgement does not match.");
         if (data.PackRevealPending)
             throw new InvalidOperationException("Finish the pending pack reveal before acknowledging an achievement.");
-        var next = Snapshot(); next.PendingNonMatchAchievementNoticeId = null; Commit(next); return true;
+        var next = Snapshot();
+        if (collection) next.PendingNonMatchAchievementNoticeId = null;
+        else next.DungeonRunFeatUnlocks.Single(row => row.Id == id).Shown = true;
+        Commit(next);
+        return true;
     }
 
     // Achievement ownership is durable collection inventory only. Core grants and deckbuilding loans are playable,
@@ -254,7 +318,7 @@ public sealed partial class LocalProfile
 #if ENGINE_SOURCE
         var all = LocalShop.StandardCollectionCards.Where(card => card != null && !LocalCardCatalog.IsCore(card.Id)).ToArray();
         var result = new SortedDictionary<string, EngineCard[]>(StringComparer.Ordinal);
-        foreach (string type in FairPackRules.PackTypes.Where(type => type != FairPackRules.Standard && type != FairPackRules.Legacy))
+        foreach (string type in FairPackRules.PackTypes.Where(type => type != FairPackRules.Classic && type != FairPackRules.Standard && type != FairPackRules.Legacy))
         {
             var sets = new HashSet<CardSet>(FairPackRules.Eligible(type, FairPackRules.RuleVersion).Select(card => card.Set));
             var roster = all.Where(card => sets.Contains(card.Set))
@@ -297,7 +361,14 @@ public sealed partial class LocalProfile
             || state.Unlocks == null || state.Grants == null || state.Career == null
             || state.Unlocks.Count > LocalAchievementCatalog.All.Count || state.Grants.Count != state.Unlocks.Count)
             throw new InvalidOperationException("Invalid achievement state.");
-        var known = new HashSet<string>(LocalAchievementCatalog.All.Select(row => row.Id), StringComparer.Ordinal);
+        var known = new HashSet<string>(LocalAchievementCatalog.All.Select(row => row.Id)
+            .Where(id => !DungeonRunAchievements.IsFeat(id)), StringComparer.Ordinal);
+        var dungeonFeats = profile.DungeonRunFeatUnlocks;
+        if (dungeonFeats == null || dungeonFeats.Count > DungeonRunAchievements.Feats().Count()
+            || dungeonFeats.Any(row => row == null || !DungeonRunAchievements.IsFeat(row.Id)
+                || LocalAchievementCatalog.Get(row.Id) == null || !ValidAchievementDate(row.UnlockedUtc))
+            || dungeonFeats.Select(row => row.Id).Distinct(StringComparer.Ordinal).Count() != dungeonFeats.Count)
+            throw new InvalidOperationException("Invalid Dungeon Run feat ledger.");
         if (state.Unlocks.Any(row => row == null || !known.Contains(row.Id) || row.CatalogVersion != LocalAchievementCatalog.Version
                 || !ValidAchievementDate(row.UnlockedUtc) || !ValidAchievementWitness(row.Id, row.Witness))
             || state.Unlocks.Select(row => row.Id).Distinct(StringComparer.Ordinal).Count() != state.Unlocks.Count

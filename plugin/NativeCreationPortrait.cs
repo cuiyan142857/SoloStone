@@ -21,7 +21,6 @@ internal static class NativeCreationPortrait
     // Kept alive for the session: the texture lease is released with its CardDef.
     private static readonly List<DefLoader.DisposableCardDef> Defs = new List<DefLoader.DisposableCardDef>();
     private static readonly List<object> Handles = new List<object>();
-    private static MethodInfo getPortraitTexture, getPortraitMaterial;
     // A golden, diamond or signature actor shows its CardDef's premium portrait MATERIAL, which SetPortraitTexture leaves alone
     // (Actor.UpdatePortraitMaterials loads it and clears m_usingInitialPortraitMaterial), so the part's material is swapped in too.
     private static FieldInfo usingInitialMaterial;
@@ -132,7 +131,7 @@ internal static class NativeCreationPortrait
             var def = DefLoader.Get()?.GetCardDef(dbfId);
             if (def?.CardDef == null) { def?.Dispose(); throw new InvalidOperationException("part CardDef unavailable"); }
             Defs.Add(def);
-            object handle = (getPortraitMaterial ?? (getPortraitMaterial = typeof(CardDef).GetMethod("GetPortraitMaterial", new[] { typeof(TAG_PREMIUM) }))).Invoke(def.CardDef, new object[] { premium });
+            object handle = def.CardDef.PortraitMaterial(premium);
             Handles.Add(handle);
             var material = handle?.GetType().GetProperty("Asset", BindingFlags.Public | BindingFlags.Instance)?.GetValue(handle, null) as Material;
             if (material == null) throw new InvalidOperationException("part has no " + premium + " portrait material");
@@ -160,8 +159,7 @@ internal static class NativeCreationPortrait
             if (def?.CardDef == null) { def?.Dispose(); Fail(dbfId, premium, new InvalidOperationException("part CardDef unavailable")); return null; }
             Defs.Add(def);
             // AssetHandle<Texture> lives in an assembly the plugin does not reference, so it is read by reflection.
-            object handle = (getPortraitTexture ?? (getPortraitTexture = typeof(CardDef).GetMethod("GetPortraitTexture",
-                new[] { typeof(TAG_PREMIUM), typeof(bool), typeof(bool) }))).Invoke(def.CardDef, new object[] { premium, true, false });
+            object handle = def.CardDef.PortraitTexture(premium);
             Handles.Add(handle);
             // Not op_Implicit: the handle has two (to the asset and to bool), so selecting one by its parameter is ambiguous.
             var texture = handle?.GetType().GetProperty("Asset", BindingFlags.Public | BindingFlags.Instance)?.GetValue(handle, null) as Texture;

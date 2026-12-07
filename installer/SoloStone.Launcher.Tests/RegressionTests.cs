@@ -151,12 +151,13 @@ static partial class Program
         string delete="\""+netsh+"\" advfirewall firewall delete rule name=\""+name+"\" program=\""+exe+"\"";
         string add="\""+netsh+"\" advfirewall firewall add rule name=\""+name+"\" program=\""+exe+"\" dir=out action=block enable=yes profile=any protocol=any localip=any remoteip=any interfacetype=any";
         var apply=FirewallPlan.Elevation(record,true,system);
-        Check(apply.FileName==cmd && apply.WorkingDirectory==system && apply.UseShellExecute && apply.Verb=="runas",
+        Check(apply.Length==1,"a single executable needs one elevated command");
+        Check(apply[0].FileName==cmd && apply[0].WorkingDirectory==system && apply[0].UseShellExecute && apply[0].Verb=="runas",
             "elevate only absolute System32 cmd with System32 working directory");
-        Check(apply.Arguments=="/d /v:off /s /c \""+delete+" & "+add+"\"","exact quoted apply chain disables AutoRun and delayed expansion");
-        Check(FirewallPlan.CommandLine(apply)=="\""+cmd+"\" "+apply.Arguments,"dry-run prints exact executable and arguments, including deletion prelude");
+        Check(apply[0].Arguments=="/d /v:off /s /c \""+delete+" & "+add+"\"","exact quoted apply chain disables AutoRun and delayed expansion");
+        Check(FirewallPlan.CommandLine(apply[0])=="\""+cmd+"\" "+apply[0].Arguments,"dry-run prints exact executable and arguments, including deletion prelude");
         var remove=FirewallPlan.Elevation(record,false,system);
-        Check(FirewallPlan.CommandLine(remove)=="\""+cmd+"\" /d /v:off /s /c \""+delete+" & exit /b 0\"",
+        Check(FirewallPlan.CommandLine(remove[0])=="\""+cmd+"\" /d /v:off /s /c \""+delete+" & exit /b 0\"",
             "exact removal dry-run tolerates absent rules before authoritative read-back");
         Check(FirewallPlan.CmdQuote("space ! (å)")=="\"space ! (å)\"","quoted Unicode, spaces and literal exclamation/parentheses accepted");
         foreach(char bad in new[]{'&','|','<','>','^','%','"','\r','\n','\t','\0'}) {
@@ -184,14 +185,113 @@ static partial class Program
         const string helper="Helper tool! (å).exe";
         record.Files[helper]=new string('A',64);
         var multiple=FirewallPlan.Elevation(record,true,system);
-        Check(multiple.Arguments.Contains("program=\""+Path.Combine(record.Client,helper)+"\""),"helper path stays quoted without expansion");
-        Check(multiple.Arguments.Split(new[]{" delete rule "},StringSplitOptions.None).Length==3
-            && multiple.Arguments.Split(new[]{" add rule "},StringSplitOptions.None).Length==3
-            && multiple.Arguments.Contains(" && \""+netsh+"\" advfirewall firewall add"),"every fixed EXE deleted then added, with add failure stopping chain");
+        Check(multiple.Length==1,"two executables still fit one command");
+        Check(multiple[0].Arguments.Contains("program=\""+Path.Combine(record.Client,helper)+"\""),"helper path stays quoted without expansion");
+        Check(multiple[0].Arguments.Split(new[]{" delete rule "},StringSplitOptions.None).Length==3
+            && multiple[0].Arguments.Split(new[]{" add rule "},StringSplitOptions.None).Length==3
+            && multiple[0].Arguments.Contains(" && \""+netsh+"\" advfirewall firewall add"),"every fixed EXE deleted then added, with add failure stopping chain");
         record.Files.Remove(helper);
-        for(int i=0;i<100;i++) record.Files["Helper"+i+".exe"]=new string('A',64);
-        Refuses(()=>FirewallPlan.Elevation(record,true,system),"overlong command refused rather than truncated");
-        for(int i=0;i<100;i++) record.Files.Remove("Helper"+i+".exe");
+        FirewallChunkTests(record);
+        FirewallPartialPromptTests(record);
+    }
+    // #236 review: several elevated batches mean several UAC prompts. A later prompt declined or failed after an
+    // earlier batch finished must be reported as the partial change it is, never as "nothing was removed"; and a
+    // retry re-executes the whole plan (deletes first), so a part-finished state repairs itself.
+    static void FirewallPartialPromptTests(InstallRecord record) {
+        string temp=Path.GetDirectoryName(record.Root);
+        Check(new FirewallCancelledException(true).Message==FirewallCancelledException.RemovingText
+            && new FirewallCancelledException(false).Message.Contains("can't start until the firewall rules are added"),
+            "a first-prompt cancel keeps the original sentences");
+        var removePartial=new FirewallCancelledException(true,1,2).Message;
+        Check(!removePartial.Contains("nothing was removed") && removePartial.Contains("1 of 2") && removePartial.Contains("may already have been removed")
+            && !removePartial.Contains("were already removed") && removePartial.Contains("Uninstall again"),
+            "declining the second of two uninstall prompts says which rules may already have been removed: "+removePartial);
+        var applyPartial=new FirewallCancelledException(false,1,2).Message;
+        Check(applyPartial.Contains("1 of 2") && applyPartial.Contains("may already be in place") && !applyPartial.Contains("nothing was removed"),
+            "declining the second of two apply prompts says which rules may already be in place");
+        Check(FirewallPlan.ChangesFailed(true,0,2)=="Firewall changes failed. The copy will not launch until protection is verified.",
+            "a first-batch failure keeps the original sentence");
+        string removeFailed=FirewallPlan.ChangesFailed(false,1,2);
+        Check(removeFailed.Contains("1 of 2") && removeFailed.Contains("may already have been removed") && !removeFailed.Contains("are already removed") && removeFailed.Contains("Uninstall again"),
+            "a second-batch uninstall failure says what may be left to remove: "+removeFailed);
+        string applyFailed=FirewallPlan.ChangesFailed(true,1,3);
+        Check(applyFailed.Contains("1 of 3") && applyFailed.Contains("may already have been in place") && applyFailed.Contains("protection is verified"),
+            "a second-batch apply failure says what may be in place and what still blocks the copy");
+        // Retry: the plan is a pure function of the record and its batches carry their own deletes, so a retry
+        // re-runs every batch and repairs a part-finished state.
+        var many=new InstallRecord { Schema=InstallRecord.CurrentSchema, InstallId=Guid.NewGuid().ToString("N"), Root=Path.Combine(temp,"partial-root"),
+            ClientPath=Path.Combine(temp,"another quite long installation folder for the copied game","nested one level deeper still","client"),
+            Files=new Dictionary<string,string>() };
+        for(int i=0;i<40;i++)
+            many.Files["Hearthstone_Data/StreamingAssets/subfolder with a long name/module-"+i.ToString("00")+"/copied executable with a longer name-"+i.ToString("00")+".exe"]=new string('A',64);
+        many.Files["Hearthstone.exe"]=new string('B',64);
+        string system=Path.Combine(Path.GetDirectoryName(record.Root),"Windows tools","System32");
+        foreach(bool apply in new[]{true,false}) {
+            var first=FirewallPlan.Elevation(many,apply,system);
+            var again=FirewallPlan.Elevation(many,apply,system);
+            Check(first.Length>1 && first.Select(FirewallPlan.CommandLine).SequenceEqual(again.Select(FirewallPlan.CommandLine)),
+                "a retry rebuilds the same batches in the same order"+(apply?"":" (removal)"));
+            foreach(var start in first)
+                Check(start.Arguments.IndexOf(" delete rule ",StringComparison.Ordinal)>=0,"every batch of a retry carries its own deletes first");
+        }
+        // The loop that counts finished batches and passes them to both stop paths (#236 review: it is FirewallBatches
+        // in CoreLauncher.cs, so the wizard tests drive it through a real cancellation too).
+        string batches=Source("CoreLauncher.cs");
+        Check(batches.Contains("int finished=0;") && batches.Contains("FirewallPlan.ChangesFailed(apply,finished,starts.Length)")
+            && batches.Contains("new FirewallCancelledException(!apply,finished,starts.Length)") && batches.Contains("finished++;"),
+            "the elevated loop counts finished batches and reports them on cancel and on failure");
+    }
+    // #236: 0.3.0 refused to install firewall rules for 41 copied executables, because one cmd.exe
+    // command line cannot carry them all. The plan now splits into batches, each inside cmd's limit,
+    // and the union of rules across the batches must cover every executable with nothing dropped.
+    static void FirewallChunkTests(InstallRecord record) {
+        string temp=Path.GetDirectoryName(record.Root);
+        var many=new InstallRecord { Schema=InstallRecord.CurrentSchema, InstallId=Guid.NewGuid().ToString("N"), Root=Path.Combine(temp,"chunk-root"),
+            ClientPath=Path.Combine(temp,"a quite long installation folder for the copied game","nested one level deeper still","client"),
+            Files=new Dictionary<string,string>() };
+        const int executables=60;
+        for(int i=0;i<executables;i++)
+            many.Files["Hearthstone_Data/StreamingAssets/subfolder with a long name/module-"+i.ToString("00")+"/copied executable with a longer name-"+i.ToString("00")+".exe"]=new string('A',64);
+        many.Files["Hearthstone.exe"]=new string('B',64);
+        string system=Path.Combine(Path.GetDirectoryName(record.Root),"Windows tools","System32");
+        string[] expected=FirewallPlan.Programs(many).Select(exe=>FirewallPlan.Name(many,exe)).ToArray();
+        Check(expected.Length==executables+1,"long-path fixture recorded every executable");
+        Func<string,string,string[]> names=(arguments,marker)=>arguments.Split(new[]{marker},StringSplitOptions.None).Skip(1)
+            .Select(piece=>piece.Substring(0,piece.IndexOf('"'))).ToArray();
+        foreach(bool apply in new[]{true,false}) {
+            var starts=FirewallPlan.Elevation(many,apply,system);
+            Check(starts.Length>1,"many long-path executables split into several elevated batches: "+starts.Length);
+            var deletes=new List<string>(); var adds=new List<string>();
+            foreach(var start in starts) {
+                Check(FirewallPlan.CommandLine(start).Length<=FirewallPlan.CommandLimit,"every batch stays inside the Windows command-line limit");
+                Check(start.FileName.EndsWith("cmd.exe",StringComparison.Ordinal) && start.UseShellExecute && start.Verb=="runas"
+                    && start.Arguments.StartsWith("/d /v:off /s /c \"",StringComparison.Ordinal) && start.Arguments.EndsWith("\"",StringComparison.Ordinal),
+                    "each batch is the same hardened elevated cmd");
+                string[] batchDeletes=names(start.Arguments," delete rule name=\"");
+                string[] batchAdds=names(start.Arguments," add rule name=\"");
+                Check(start.Arguments.IndexOf(" add rule ",StringComparison.Ordinal)<0
+                    || start.Arguments.IndexOf(" delete rule ",StringComparison.Ordinal)<start.Arguments.IndexOf(" add rule ",StringComparison.Ordinal),
+                    "a batch deletes before it adds");
+                // The lab's elevation handoff accepts one shape per line (installer_live.py): deletes, then
+                // either adds joined by " && " or a trailing zero exit. Each batch must keep it on its own.
+                string inner=start.Arguments.Substring(start.Arguments.IndexOf("/c \"",StringComparison.Ordinal)+4).TrimEnd('"');
+                string[] parts=inner.Split(new[]{" & "},StringSplitOptions.None);
+                if(parts[parts.Length-1]=="exit /b 0")
+                    foreach(string piece in parts.Take(parts.Length-1)) Check(piece.Contains(" delete rule "),"a removal batch is deletes, then the zero exit");
+                else {
+                    foreach(string piece in parts.Take(parts.Length-1)) Check(piece.Contains(" delete rule "),"an apply batch's body is deletes");
+                    foreach(string piece in parts[parts.Length-1].Split(new[]{" && "},StringSplitOptions.None)) Check(piece.Contains(" add rule "),"an apply batch's tail is adds joined by &&");
+                }
+                deletes.AddRange(batchDeletes); adds.AddRange(batchAdds);
+            }
+            Check(deletes.SequenceEqual(expected),"the batches together delete every executable's rule exactly once, in order");
+            if(apply) Check(adds.SequenceEqual(expected),"the batches together add every executable's rule exactly once, in order");
+            else {
+                Check(adds.Count==0,"removal adds nothing");
+                foreach(var start in starts)
+                    Check(start.Arguments.EndsWith("exit /b 0\"",StringComparison.Ordinal),"every removal batch ends with a zero exit");
+            }
+        }
     }
     static void CopyFixture(string source,string destination) {
         foreach(string file in Safety.Tree(source)) {
@@ -349,7 +449,10 @@ static partial class Program
         Check(resolve(args,client)==root,"second Resolve in the same launch still passes (grant not consumed)");
         Refuses(()=>InstallerRuntime.Resolve(Path.Combine(source,"Hearthstone.exe"),data,args,false,false,()=>new string[0],_=>{},client),"plugin source exe refused");
         Refuses(()=>InstallerRuntime.Resolve(exe,data,args,true,false),"plugin candidate refused");
-        Refuses(()=>InstallerRuntime.Resolve(exe,data,args,false,true),"plugin wine refused");
+        // Under Wine (Linux) the plugin admits a launch only through the network isolation check, which stands where the firewall check does on Windows.
+        Check(InstallerRuntime.Resolve(exe,data,args,false,true,()=>new string[0],quiet,client)==root,"plugin admits a Wine launch that passes its protection check");
+        Check(new Func<int>(()=>{ try { InstallerRuntime.Resolve(exe,data,args,false,true,()=>new string[0],_=>throw new InvalidOperationException("network"),client); return 0; } catch(InstallerRefusal e) { return e.ExitCode; } })()==InstallerRuntime.ExitFirewallRefused,"a Wine launch that fails isolation is refused as a protection failure");
+        RejectsBecause(()=>InstallerRuntime.Protection(true)(installed),"could not read","the Wine protection is the isolation check, which refuses off Wine");
         Refuses(()=>resolve(args.Concat(new[]{"-hs-native-ui-lane","1"}).ToArray(),client),"plugin lane refused");
         Refuses(()=>resolve(args.Concat(new[]{"-hs-installer-root",root}).ToArray(),client),"plugin duplicate root refused");
         Check(InstallerRuntime.Resolve(exe,data,new string[0],false,false)==null,"plugin lab mode unchanged");

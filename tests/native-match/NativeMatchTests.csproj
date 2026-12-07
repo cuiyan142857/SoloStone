@@ -8,9 +8,13 @@
     <GameReferences>$(MSBuildThisFileDirectory)../../references/game</GameReferences>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../shared/ClientTestInputs.cs" />
     <Compile Include="../../plugin/NativeStallClock.cs" Link="NativeStallClock.cs" />
+    <Compile Include="../../plugin/ClientBridge.Reconnect.cs" />
+    <Compile Include="../../plugin/BlockingDiagnostics.cs" />
+    <Compile Include="../../plugin/NativeLocalReconnect.cs" Link="NativeLocalReconnect.cs" />
     <PackageReference Include="Lib.Harmony" Version="2.4.2" />
-    <Reference Include="Blizzard.T5.MiniJSON"><HintPath>../../references/game/Blizzard.T5.MiniJSON.dll</HintPath></Reference>
+    <Reference Include="Blizzard.T5.MiniJSON"><HintPath>$(GameReferences)/Blizzard.T5.MiniJSON.dll</HintPath></Reference>
     <Compile Include="../shared/GroupProofs.cs" Link="GroupProofs.cs" />
     <Compile Include="../../plugin/TestControlRules.cs" Link="TestControlRules.cs" />
     <Compile Include="../shared/IlCalls.cs" Link="IlCalls.cs" />
@@ -20,7 +24,14 @@
     <Compile Include="../shared/FairViewFixture.cs" Link="FairViewFixture.cs" />
     <Compile Include="../../plugin/NativeUIProjection.cs" Link="NativeUIProjection.cs" />
     <Compile Include="../../plugin/NativeDeckEditorSave.cs" Link="NativeDeckEditorSave.cs" />
+    <Compile Include="../../plugin/NativeClientApi.cs" Link="NativeClientApi.cs" />
+    <Compile Include="../../plugin/NativeDeckCodeImport.cs" Link="NativeDeckCodeImport.cs" />
+    <Compile Include="../../plugin/NativeDeckCodeProfile.cs" Link="NativeDeckCodeProfile.cs" />
     <Compile Include="../../plugin/NativeDeckRunes.cs" Link="NativeDeckRunes.cs" />
+    <Compile Include="../../plugin/ClientBridge.Assemble.cs" Link="ClientBridge.Assemble.cs" />
+    <Compile Include="../../plugin/ClientBindingRows.cs" Link="ClientBindingRows.cs" />
+    <Compile Include="../../plugin/ClientBindings.cs" Link="ClientBindings.cs" />
+    <EmbeddedResource Include="../../plugin/classic-bindings.txt" LogicalName="classic-bindings.txt" />
     <Compile Include="../../plugin/NativeMatch.cs" Link="NativeMatch.cs" />
     <Compile Include="../../plugin/NativePetReactions.cs" Link="NativePetReactions.cs" />
     <Compile Include="../../plugin/NativePetLikes.cs" Link="NativePetLikes.cs" />
@@ -38,13 +49,18 @@
     <Compile Include="../../plugin/LocalizedCardText.cs" Link="LocalizedCardText.cs" />
     <Compile Include="../../plugin/GameLanguage.cs" Link="GameLanguage.cs" />
     <Compile Include="../../plugin/LocalDecks.cs" Link="LocalDecks.cs" />
+    <Compile Include="../../plugin/InstalledClassicCatalog.cs" Link="InstalledClassicCatalog.cs" />
     <Compile Include="../../plugin/LocalDeckCards.cs" Link="LocalDeckCards.cs" />
     <Compile Include="../../plugin/FairBotState.cs" Link="FairBotState.cs" />
     <Compile Include="../../plugin/BotSearch.cs" Link="BotSearch.cs" />
     <Compile Include="../../plugin/BotDriver.cs" Link="BotDriver.cs" />
     <Compile Include="../../plugin/LocalBot.cs" Link="LocalBot.cs" />
+    <Compile Include="../../plugin/LocalCraftingLedger.cs" Link="LocalCraftingLedger.cs" />
     <Compile Include="../../plugin/LocalCrafting.cs" Link="LocalCrafting.cs" />
     <Compile Include="../../plugin/LocalProfile.cs" Link="LocalProfile.cs" />
+    <Compile Include="../../plugin/CardChips.cs" Link="CardChips.cs" />
+    <Compile Include="../../plugin/OpponentHandChips.cs" Link="OpponentHandChips.cs" />
+    <Compile Include="../../plugin/DeckStats.cs" Link="DeckStats.cs" />
     <Compile Include="../../plugin/LocalRematch.cs" Link="LocalRematch.cs" />
     <Compile Include="../../plugin/LocalAchievements.cs" Link="LocalAchievements.cs" />
     <Compile Include="../../plugin/LocalProfileAchievements.cs" Link="LocalProfileAchievements.cs" />
@@ -66,6 +82,7 @@
     <Reference Include="Assembly-CSharp">
       <HintPath>$(GameReferences)/Assembly-CSharp.dll</HintPath>
     </Reference>
+    <Reference Include="Blizzard.T5.Game" Condition="Exists('$(GameReferences)/Blizzard.T5.Game.dll')"><HintPath>$(GameReferences)/Blizzard.T5.Game.dll</HintPath></Reference>
     <Reference Include="Blizzard.T5.Core"><HintPath>$(GameReferences)/Blizzard.T5.Core.dll</HintPath></Reference>
     <Reference Include="UnityEngine">
       <HintPath>$(GameReferences)/UnityEngine.dll</HintPath>
@@ -78,7 +95,7 @@
 
   <ItemGroup>
     <Compile Include="../../plugin/RecipeLibrary.cs" Link="RecipeLibrary.cs" />
-    <Reference Include="Blizzard.T5.MiniJSON"><HintPath>../../references/game/Blizzard.T5.MiniJSON.dll</HintPath></Reference>
+    <Reference Include="Blizzard.T5.MiniJSON"><HintPath>$(GameReferences)/Blizzard.T5.MiniJSON.dll</HintPath></Reference>
     <Compile Include="../../plugin/LocalShop.cs" Link="LocalShop.cs" />
     <Compile Include="../../plugin/LadderRules.cs" Link="LadderRules.cs" />
     <Compile Include="../../plugin/LocalProfileLadder.cs" Link="LocalProfileLadder.cs" />

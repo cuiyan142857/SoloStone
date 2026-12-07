@@ -21,7 +21,7 @@ namespace SabberStoneCore.CardSets.Client.Sets
                 SingleTask = new CustomTask((g, c, s, t, stack) => {
                     var ctx = new EffectContext(g, c.Id, s.Id, stack: stack);
                     bool shadow = ctx.History.Casts(ctx.History.ThisTurn).Any(f => f.ControllerId == c.Id
-                        && f.SpellSchool == 6 && f.Outcome == HistoryCastOutcome.Completed);
+                        && f.CasterKind != HistoryCastKind.Drawn && f.SpellSchool == 6 && f.Outcome == HistoryCastOutcome.Completed);
                     var hero = shadow ? c.Opponent.Hero : c.Hero;
                     // Same fatigue path as an empty-deck draw, without drawing or changing the deck.
                     if (g.History) g.PowerHistory.Add(PowerHistoryBuilder.BlockStart(BlockType.FATIGUE, hero.Id, "", -1, 0));

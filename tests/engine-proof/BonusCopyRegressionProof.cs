@@ -34,7 +34,7 @@ internal static class BonusCopyRegressionProof
         var g = BonusEffectsProof.NewGame(); var p = g.Player1;
         Play(g, p, "EDR_849"); var sleeper = (Minion)Play(g, p, "TIME_046");
         Core2026Proof.Check(sleeper.IsDormant, "fixture asleep");
-        Core2026Proof.Check(!sleeper.AppliedEnchantments.Any(e => e.Card.Id.StartsWith("TTN_719")),
+        Core2026Proof.Check(sleeper.AppliedEnchantments?.Any(e => e.Card.Id.StartsWith("TTN_719")) != true,
             "Raptor must not grant a Bonus Effect to a played Dormant minion");
     }
 

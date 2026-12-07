@@ -63,7 +63,12 @@ static partial class Program
         Throws<Win32Exception>(() => TestElevation.ParseAnswer("cancelled"), "cancelled answer");
         Throws<InvalidOperationException>(() => TestElevation.ParseAnswer("exit 0"), "exit 0 must be spelled ok");
         string firewall = Source("WindowsHost.cs");
-        Check(firewall.Contains("catch(Win32Exception e) when(e.NativeErrorCode==1223)") && firewall.Contains("throw new FirewallCancelledException(!apply)"), "the real prompt still maps error 1223 to a cancelled-permission error");
+        // #236 review: the counting loop lives in FirewallBatches (CoreLauncher.cs), so the window tests can drive it
+        // through a real cancellation; WindowsHost wires its prompts into it unchanged.
+        string batches = Source("CoreLauncher.cs");
+        Check(batches.Contains("catch(Win32Exception e) when(e.NativeErrorCode==1223)") && batches.Contains("throw new FirewallCancelledException(!apply,finished,starts.Length)")
+            && batches.Contains("int finished=0;") && batches.Contains("finished++;"), "the real prompt still maps error 1223 to a cancelled-permission error that counts finished batches");
+        Check(firewall.Contains("FirewallBatches.Run(starts,apply"), "WindowsHost runs the shared batch loop for its elevated prompts");
         string region = Body(firewall, "#if SOLOSTONE_TEST_HOOKS\n", "using(var child=Process.Start(start))");
         Check(region.Contains("TestElevation.Handoff(FirewallPlan.CommandLine(start))") && region.Contains("else"), "a hook build hands over the same command line instead of starting it");
         Check(firewall.IndexOf("using(var child=Process.Start(start))", StringComparison.Ordinal) > 0 && firewall.IndexOf("if(apply) VerifyFirewall(record,executables)", firewall.IndexOf("using(var child=Process.Start(start))", StringComparison.Ordinal), StringComparison.Ordinal) > 0, "the firewall read-back still follows the elevated step");

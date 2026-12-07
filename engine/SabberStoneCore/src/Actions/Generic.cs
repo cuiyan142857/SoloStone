@@ -13,6 +13,7 @@
 #endregion
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using SabberStoneCore.Auras;
 using SabberStoneCore.Enchants;
 using SabberStoneCore.Model;
@@ -195,7 +196,7 @@ namespace SabberStoneCore.Actions
 						if (span[i].Card.Type != type) continue;
 						buffer[k++] = i;
 					}
-					card = k == 0 ? null : span[rnd.Next(k)];
+					card = k == 0 ? null : span[buffer[rnd.Next(k)]];
 
 					span = c.Opponent.DeckZone.GetSpan();
 					k = 0;
@@ -204,13 +205,17 @@ namespace SabberStoneCore.Actions
 						if (span[i].Card.Type != type) continue;
 						buffer[k++] = i;
 					}
-					cardOp = k == 0 ? null : span[rnd.Next(k)];
+					cardOp = k == 0 ? null : span[buffer[rnd.Next(k)]];
 				}
+
+				bool success = (card?.Cost ?? -1) > (cardOp?.Cost ?? -1);
+				// #360: the client's GameUtils.GetJoustWinner resolves the outcome from MetaData.Data (the winning entity),
+				// never from the Info pair; without it the joust reveal cannot name a winner. A side with no card of the
+				// joust type loses, so the other side's card is the winner.
+				IPlayable winner = success ? card : cardOp;
 
 				if (c.Game.History)
 				{
-					// TODO: should create new entities?
-
 					var info = new List<int>();
 					if (card != null)
 					{
@@ -222,10 +227,7 @@ namespace SabberStoneCore.Actions
 						info.Add(cardOp.Id);
 						cardOp[GameTag.REVEALED] = 1;
 					}
-					if (card != null)
-						c.Game.PowerHistory.Add(PowerHistoryBuilder.FullEntity(card));
-					if (cardOp != null)
-						c.Game.PowerHistory.Add(PowerHistoryBuilder.FullEntity(cardOp));
+					// The jousters already exist in their decks. SHOW reveals the registered entities in task order.
 					if (card != null)
 						c.Game.PowerHistory.Add(PowerHistoryBuilder.ShowEntity(card));
 					if (cardOp != null)
@@ -233,7 +235,7 @@ namespace SabberStoneCore.Actions
 					var metaData = new PowerHistoryMetaData()
 					{
 						Type = MetaDataType.JOUST,
-
+						Data = winner?.Id ?? 0,
 						Info = info
 					};
 					c.Game.PowerHistory.Add(metaData);
@@ -247,11 +249,8 @@ namespace SabberStoneCore.Actions
 						c.Game.PowerHistory.Add(PowerHistoryBuilder.HideEntity(cardOp));
 						cardOp[GameTag.REVEALED] = 0;
 					}
-
-					// if new entities are created, must be moved to setaside
 				}
 
-				bool success = (card?.Cost ?? -1) > (cardOp?.Cost ?? -1);
 				c.Game.Log(LogLevel.INFO, BlockType.JOUST, "JoustBlock", !c.Game.Logging ? "" : $"{c.Name} initiatets joust with {card} {card?.Cost} vs. {cardOp?.Cost} {cardOp}, {(success ? "Won" : "Loose")} the joust.");
 
 				// TODO shuffle deck .... or ... just let it be?
@@ -383,8 +382,9 @@ namespace SabberStoneCore.Actions
 		/// <param name="num1">ScriptTag1</param>
 		/// <param name="num2">ScriptTag2</param>
 		/// <param name="entityId">The entity ID to be stored in the enchantment. (e.g. carnivorous Cube)</param>
-		public static void AddEnchantmentBlock(in Game g, in Card enchantmentCard, in IPlayable creator, IEntity target, int num1 = -1, int num2 = -1, int entityId = 0)
+		public static void AddEnchantmentBlock(in Game g, in Card definition, in IPlayable creator, IEntity target, int num1 = -1, int num2 = -1, int entityId = 0, Card capturedCard = null)
 		{
+			var enchantmentCard = Loader.ClassicMatchCatalog.Resolve(g, definition);
 			Power power = enchantmentCard.Power;
             using var statGain = StatGainRules.Begin(target, creator, enchantmentCard);
             // A fair-view simulation cannot see a hidden card, so its buff is unknowable (e.g. draw-then-buff).
@@ -425,6 +425,7 @@ namespace SabberStoneCore.Actions
 				if (power.Enchant?.RemoveWhenPlayed ?? false)
 					Enchant.RemoveWhenPlayedTrigger.Activate(enchantment);
 
+                if (capturedCard != null) enchantment.CapturedCard = capturedCard;
 				if (entityId > 0)
 				{
 					enchantment.CapturedCard = g.IdEntityDic[entityId].Card;
@@ -447,6 +448,7 @@ namespace SabberStoneCore.Actions
         internal static IPlayable ChangeEntity(Controller c, IPlayable p, Card newCard, bool removeEnchantments,
             Minion dormantCopy = null, bool resetHeldState = false, bool intercept = true)
 			{
+                newCard = Loader.ClassicMatchCatalog.Resolve(c.Game, newCard);
                 if (intercept) TransformRules.Intercept(p as Minion, newCard, out newCard);
                 if (newCard == null) return p;
                 // Aya also replaces Coins made in place; resolve before publishing CHANGE_ENTITY.
@@ -456,6 +458,10 @@ namespace SabberStoneCore.Actions
                 // Cross-type board transforms need replacement rules; refuse before changing either entity.
                 if (p.Zone is BoardZone && p.Card.Type != newCard.Type &&
                     (p is BoardObject || newCard.Type == CardType.LOCATION)) return p;
+                var previousOptions = p.ChooseOnePlayables;
+                p.ChooseOnePlayables = null;
+                var retiredOptions = c.Game.History ? previousOptions?.Where(option => option != null)
+                    .Select(option => option.Id).ToArray() : null;
                 Card oldCard=p.Card;
                 DiscoverRealRules.ChangingDefinition(p);
                 // Captured printing metadata belongs to the old identity, even when enchantments are retained.
@@ -502,12 +508,15 @@ namespace SabberStoneCore.Actions
 				p.OngoingEffect?.Remove();
 
 				HandZone hand = p.Zone as HandZone;
+				DeckZone deck = p.Zone as DeckZone;
 				BoardZone board = p.Zone as BoardZone;
 				int id = p.Id;
 
 				// Detach the target from Auras
 				if (hand != null)
 					hand.Auras.ForEach(a => a.DeApply(p));
+				else if (deck != null)
+					deck.Auras.ForEach(a => a.DeApply(p));
 				else if
 					(board != null && p is Minion)
 				{
@@ -527,14 +536,7 @@ namespace SabberStoneCore.Actions
                 }
 
                 if (p is Minion sleeping && sleeping.IsDormant)
-                {
-                    sleeping.RemoveDormantCondition();
-                    p[GameTag.DORMANT] = 0;
-                    p[GameTag.DORMANT_VISUAL] = 0;
-                    p[GameTag.UNTOUCHABLE] = 0;
-                    p[GameTag.TAG_SCRIPT_DATA_NUM_1] = 0;
-                    sleeping.AttackableByRush = false;
-                }
+                    sleeping.LeaveDormant();
 
 				if (p.Card.Type == newCard.Type)
 				{
@@ -558,6 +560,7 @@ namespace SabberStoneCore.Actions
 						c.Game.PowerHistory.Add(new PowerHistoryChangeEntity()
 						{
 							CardId = newCard.Id,
+							RetiredChooseOneIds = retiredOptions,
 							Entity = new PowerHistoryEntity()
 							{
 								Id = p.Id,
@@ -572,9 +575,7 @@ namespace SabberStoneCore.Actions
 					p.Card = newCard;
 					// Detaching the old auras above read Attack and Health, which cached the old card's printed values.
 					if (removeEnchantments && p is Minion fresh) fresh.DropCachedStats();
-					Playable pp = (Playable)p;
-					if (pp._costManager != null)
-						pp._modifiedCost = pp._costManager.EntityChanged(newCard.Cost);
+					((Playable)p).RebaseTransformedCost(newCard.Cost);
 				}
 				else
 				{
@@ -617,6 +618,7 @@ namespace SabberStoneCore.Actions
 						c.Game.PowerHistory.Add(new PowerHistoryChangeEntity()
 						{
 							CardId = newCard.Id,
+							RetiredChooseOneIds = retiredOptions,
 							Entity = new PowerHistoryEntity()
 							{
 								Id = p.Id,
@@ -635,16 +637,16 @@ namespace SabberStoneCore.Actions
 					else if
 						(board != null && p is Minion oldMinion && entity is Minion newMinion)
 						board.ChangeEntity(oldMinion, newMinion);
-					else if (p.Zone is DeckZone deck)
+					else if (deck != null)
 						deck.ChangeEntity(p, entity);
 
 					c.Game.IdEntityDic[id] = entity;
 
 					Playable pp = (Playable)p;
-					if (pp._costManager != null)
-						entity._modifiedCost = pp._costManager.EntityChanged(newCard.Cost);
+					entity._explicitCost = pp._explicitCost;
 					entity._costManager = pp._costManager;
                     entity._costOverlay = pp._costOverlay;
+					entity.RebaseTransformedCost(newCard.Cost);
 					p = entity;
 				}
                 if (rebasePrepare)
@@ -656,32 +658,7 @@ namespace SabberStoneCore.Actions
 
 				if (newCard.ChooseOne || EitherSideRules.Supports(newCard))
 				{
-					EntityData tags = null;
-					if (c.Game.History || EitherSideRules.Supports(newCard))
-					{
-						tags = ChooseOneOptions.OptionData(c, id, newCard);
-					}
-
-					if (newCard.AssetId == 43310)
-					{
-						var chooseOnes = new IPlayable[4];
-						chooseOnes[0] = Entity.FromCard(in c, Cards.FromId("TRL_343at1"), tags, c.SetasideZone);
-						chooseOnes[1] = Entity.FromCard(in c, Cards.FromId("TRL_343ct1"), tags, c.SetasideZone);
-						chooseOnes[2] = Entity.FromCard(in c, Cards.FromId("TRL_343dt1"), tags, c.SetasideZone);
-						chooseOnes[3] = Entity.FromCard(in c, Cards.FromId("TRL_343bt1"), tags, c.SetasideZone);
-
-						p.ChooseOnePlayables = chooseOnes;
-					}
-					else
-					{
-						if (p.ChooseOnePlayables == null)
-							p.ChooseOnePlayables = new IPlayable[2];
-
-
-						Card[] options = ChooseOneOptions.Resolve(newCard);
-						p.ChooseOnePlayables[0] = Entity.FromCard(c, options[0], tags, c.SetasideZone);
-						p.ChooseOnePlayables[1] = Entity.FromCard(c, options[1], tags, c.SetasideZone);
-					}
+                    p.ChooseOnePlayables = ChooseOneOptions.Create(c, p, true);
 				}
 
 				//switch (p.Zone.Type)
@@ -719,6 +696,11 @@ namespace SabberStoneCore.Actions
                     CostRules.RefreshHandAuras(c.Game);
                     if (TemporaryRules.IsTemporary(p)) TemporaryRules.OnHandEntry(p);
 				}
+				else if (deck != null)
+				{
+					deck.Auras.ForEach(a => a.EntityAdded(p));
+					p.Power?.Trigger?.Activate(p, TriggerActivation.DECK);
+				}
 				else if (board != null && p is Minion m)
 				{
                     m.BoardEntryTurn = c.Game.Turn;
@@ -736,7 +718,7 @@ namespace SabberStoneCore.Actions
                         DormantRules.CopyState(dormantCopy, m);
                     }
                     if (m.Card.Dormant != null || DormantRules.HasState(m)) DormantRules.Initialize(m);
-					if (m.Controller == c.Game.CurrentPlayer)
+					if (m.Controller == c.Game.CurrentPlayer && !(m.IsDormant && DormantRules.HasState(m)))
 					{
 						if (!m.HasCharge)
 						{

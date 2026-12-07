@@ -47,12 +47,12 @@ internal static class TriggerMeasures
         }
     }
     private static readonly Lazy<Row[]> rows = new Lazy<Row[]>(() =>
-        TriggerValueData.Rows.Split(new[] { '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries).Select(Row.Parse).ToArray());
+        (TriggerValueData.Rows + (ClassicAiValues.Available ? ClassicAiValues.Triggers : "")).Split(new[] { '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries).Select(Row.Parse).ToArray());
     private static readonly Lazy<Dictionary<string, FairTriggerMeasure[]>> priced = new Lazy<Dictionary<string, FairTriggerMeasure[]>>(() =>
         rows.Value.Where(r => r.Status == Status.Priced).GroupBy(r => r.Id, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.Select(r => new FairTriggerMeasure(r.Kind, r.Fire, r.Share)).ToArray(), StringComparer.Ordinal));
     private static readonly Lazy<HashSet<string>> armed = new Lazy<HashSet<string>>(() =>
-        new HashSet<string>(TriggerValueData.HeroPowerAttack.Split(new[] { ' ', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries), StringComparer.Ordinal));
+        new HashSet<string>((TriggerValueData.HeroPowerAttack + (ClassicAiValues.Available ? ClassicAiValues.Powers : "")).Split(new[] { ' ', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries), StringComparer.Ordinal));
     internal static IReadOnlyList<Row> Rows => rows.Value;
     // Null when the card has no priced trigger: most minions, so this stays one failed lookup per board minion.
     internal static FairTriggerMeasure[] For(string cardId)

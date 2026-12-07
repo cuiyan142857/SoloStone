@@ -52,26 +52,28 @@ internal static class FpsCounterLayout
     internal const int MinBrandFont = 12;
     internal static int FontSize(int screenHeight) => Math.Max(MinFont, (int)Math.Round(screenHeight * FontShare));
     internal static int BrandFontSize(int screenHeight) => Math.Max(MinBrandFont, (int)Math.Round(screenHeight * BrandFontShare));
-    // The brand label: the top-right corner, where the FPS label alone used to sit.
-    internal static FpsRect PlaceBrand(int screenWidth, int screenHeight, float textWidth, float textHeight)
+    // The brand label: top-right on Desktop/Tablet; top-left on Phone where top-right holds the status bar and format badge.
+    internal static FpsRect PlaceBrand(int screenWidth, int screenHeight, float textWidth, float textHeight, bool phoneUi = false)
     {
         float margin = screenHeight * MarginShare;
-        return new FpsRect { X = screenWidth - margin - textWidth, Y = margin, Width = textWidth, Height = textHeight };
+        float x = phoneUi ? margin : screenWidth - margin - textWidth;
+        return new FpsRect { X = x, Y = margin, Width = textWidth, Height = textHeight };
     }
-    // The FPS label: right edge on the brand label's, top just under its bottom (a hair of gap). `brand` empty (not drawn this
+    // The FPS label: aligned under the brand label (top-left on Phone, top-right on Desktop/Tablet). `brand` empty (not drawn this
     // frame): the corner itself, so a failed brand label never leaves FPS off screen.
-    internal static FpsRect PlaceFps(int screenWidth, int screenHeight, FpsRect brand, float textWidth, float textHeight)
+    internal static FpsRect PlaceFps(int screenWidth, int screenHeight, FpsRect brand, float textWidth, float textHeight, bool phoneUi = false)
     {
         float margin = screenHeight * MarginShare;
         float top = brand.Width > 0 && brand.Height > 0 ? brand.Y + brand.Height + Math.Max(1f, screenHeight * GapShare) : margin;
-        return new FpsRect { X = screenWidth - margin - textWidth, Y = top, Width = textWidth, Height = textHeight };
+        float x = phoneUi ? margin : screenWidth - margin - textWidth;
+        return new FpsRect { X = x, Y = top, Width = textWidth, Height = textHeight };
     }
     internal static bool Overlap(FpsRect a, FpsRect b) =>
         a.X < b.X + b.Width && b.X < a.X + a.Width && a.Y < b.Y + b.Height && b.Y < a.Y + a.Height;
-    // `lower` is directly under `upper`: no overlap, a gap of at most a few pixels, same right edge.
-    internal static bool DirectlyBelow(FpsRect upper, FpsRect lower, int screenHeight) =>
+    // `lower` is directly under `upper`: no overlap, a gap of at most a few pixels, aligned on the expected edge.
+    internal static bool DirectlyBelow(FpsRect upper, FpsRect lower, int screenHeight, bool leftAligned = false) =>
         !Overlap(upper, lower) && lower.Y >= upper.Y + upper.Height - .01f && lower.Y - (upper.Y + upper.Height) <= Math.Max(2f, screenHeight * .01f)
-        && Math.Abs((upper.X + upper.Width) - (lower.X + lower.Width)) < .5f;
+        && (leftAligned ? Math.Abs(upper.X - lower.X) < .5f : Math.Abs((upper.X + upper.Width) - (lower.X + lower.Width)) < .5f);
     // The test-control rect convention: normalized 1280x720, top-left origin (UiElement.X/Y/W/H).
     internal static float[] Normalized(FpsRect rect, int screenWidth, int screenHeight) => new[] {
         rect.X * 1280f / screenWidth, rect.Y * 720f / screenHeight, rect.Width * 1280f / screenWidth, rect.Height * 720f / screenHeight };

@@ -5,12 +5,35 @@ internal enum CraftDirection { Craft, Disenchant, Upgrade }
 internal enum TAG_PREMIUM { NORMAL = 0, GOLDEN = 1, DIAMOND = 2, SIGNATURE = 3 }
 internal sealed class CraftingPendingTransaction
 {
-    internal bool HasPendingTransactions() => NormalCreateCount != 0 || NormalDisenchantCount != 0 || GoldenCreateCount != 0
+    internal enum Operation { NormalDisenchant = 1, NormalCreate = 2, GoldenDisenchant = 3, GoldenUpgradeFromNormal = 5 }
+    private readonly System.Collections.Generic.Stack<Operation> m_transactionOrder = new();
+    internal void Add(Operation op)
+    {
+        m_transactionOrder.Push(op);
+        if (op == Operation.NormalCreate) NormalCreateCount++;
+        else if (op == Operation.NormalDisenchant) NormalDisenchantCount++;
+        else if (op == Operation.GoldenDisenchant) GoldenDisenchantCount++;
+        else if (op == Operation.GoldenUpgradeFromNormal) GoldenUpgradeFromNormalCount++;
+    }
+    internal bool Undo()
+    {
+        if (m_transactionOrder.Count == 0) return false;
+        var op = m_transactionOrder.Pop();
+        if (op == Operation.NormalCreate) NormalCreateCount--;
+        else if (op == Operation.NormalDisenchant) NormalDisenchantCount--;
+        else if (op == Operation.GoldenDisenchant) GoldenDisenchantCount--;
+        else if (op == Operation.GoldenUpgradeFromNormal) GoldenUpgradeFromNormalCount--;
+        return true;
+    }
+    internal bool HasPendingTransactions() => m_transactionOrder.Count > 0 || NormalCreateCount != 0 || NormalDisenchantCount != 0 || GoldenCreateCount != 0
         || GoldenDisenchantCount != 0 || GoldenUpgradeFromNormalCount != 0 || GoldenUpgradeFromNothingCount != 0
         || SignatureDisenchantCount != 0 || DiamondDisenchantCount != 0;
-    internal bool GetLastTransactionWasCrafting() => NormalCreateCount > 0 || GoldenCreateCount > 0 || GoldenUpgradeFromNormalCount > 0;
-    internal bool GetLastTransactionWasDisenchant() => NormalDisenchantCount > 0 || GoldenDisenchantCount > 0
-        || SignatureDisenchantCount > 0 || DiamondDisenchantCount > 0;
+    internal bool GetLastTransactionWasCrafting() => m_transactionOrder.Count > 0
+        ? m_transactionOrder.Peek() == Operation.NormalCreate || m_transactionOrder.Peek() == Operation.GoldenUpgradeFromNormal
+        : NormalCreateCount > 0 || GoldenCreateCount > 0 || GoldenUpgradeFromNormalCount > 0;
+    internal bool GetLastTransactionWasDisenchant() => m_transactionOrder.Count > 0
+        ? m_transactionOrder.Peek() == Operation.NormalDisenchant || m_transactionOrder.Peek() == Operation.GoldenDisenchant
+        : NormalDisenchantCount > 0 || GoldenDisenchantCount > 0 || SignatureDisenchantCount > 0 || DiamondDisenchantCount > 0;
     internal string CardID = "TEST_CARD";
     internal TAG_PREMIUM Premium = TAG_PREMIUM.NORMAL;
     internal int NormalCreateCount, NormalDisenchantCount, GoldenCreateCount = 0, GoldenDisenchantCount = 0;

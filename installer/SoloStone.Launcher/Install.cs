@@ -159,6 +159,7 @@ namespace SoloStone
         static bool Exists(string path) => File.Exists(path) || Directory.Exists(path);
         static void Say(Action<SetupProgress> progress,SetupStep step,string message,long done=0,long total=0)
             => progress(new SetupProgress { Step=step, Message=message, Done=done, Total=total });
+        internal static Payload ReadBundlePayload(string bundle) => BundlePayload(bundle);
         static Payload BundlePayload(string bundle) {
             var payload=Json.Read<Payload>(Path.Combine(bundle,"payload.json")); payload.Verify(Path.Combine(bundle,"payload"));
             string problem=PayloadRules.Problem(payload.Files.Keys,null);
@@ -360,6 +361,7 @@ namespace SoloStone
                 if(registry!=null && localLow!=null) ClientIdentity.RemoveTraces(registry,localLow);
             }
             foreach(string name in new[]{"updates","releases","state"}) FsOps.DeleteTree(Path.Combine(root,name));
+            ClientUpgrade.RemoveOwnedBackupIfPresent(root,record);
             string stage=record.Stage; Safety.NoLinks(stage);
             if(Directory.Exists(stage) && InstallRecord.OwnsCopy(stage,record.InstallId)) FsOps.DeleteTree(stage);
             string marker=Path.Combine(record.Client,InstallRecord.Marker);

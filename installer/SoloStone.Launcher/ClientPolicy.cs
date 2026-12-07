@@ -125,13 +125,15 @@ namespace SoloStone
         [DataMember(Name="version")] public string Version;
         [DataMember(Name="build")] public string Build;
         [DataMember(Name="files")] public Dictionary<string,string> Files;
+        [DataMember(Name="alsoTested",EmitDefaultValue=false)] public TestedClient[] AlsoTested;
         // Embedded so a release's own tested client cannot be edited beside the exe.
         public static TestedClient Compiled() {
             using(var stream=typeof(TestedClient).Assembly.GetManifestResourceStream("tested-client.json")) {
                 if(stream==null) throw new InvalidOperationException("This SoloStone build is missing its tested-client list. "+InstallRecord.StartOver);
                 var memory=new MemoryStream(); stream.CopyTo(memory);
                 var spec=JsonBytes.Parse<TestedClient>(memory.ToArray());
-                if(spec.Schema!=1 || !ClientVersion.IsVersion(spec.Version) || !ClientPolicy.ValidFiles(spec.Files)) throw new InvalidOperationException("This SoloStone build has an invalid tested-client list. "+InstallRecord.StartOver);
+                if(spec.Schema!=1 || !ClientVersion.IsVersion(spec.Version) || !ClientPolicy.ValidFiles(spec.Files)
+                    || (spec.AlsoTested??Array.Empty<TestedClient>()).Any(other=>other==null || other.Schema!=1 || !ClientVersion.IsVersion(other.Version) || ClientVersion.Major(other.Version)!=ClientVersion.Major(spec.Version) || !ClientPolicy.ValidFiles(other.Files))) throw new InvalidOperationException("This SoloStone build has an invalid tested-client list. "+InstallRecord.StartOver);
                 return spec;
             }
         }
@@ -140,7 +142,7 @@ namespace SoloStone
     {
         [DataMember(Name="files")] public Dictionary<string,string> Files;
     }
-    public enum BindingState { Passed, Failed, NotAvailable }
+    public enum BindingState { Passed, Failed, NotAvailable, Unreadable }
     public sealed class BindingResult
     {
         public BindingState State; public string Reason;
@@ -149,7 +151,7 @@ namespace SoloStone
         public static BindingResult Failed(string reason) => new BindingResult { State=BindingState.Failed, Reason=reason };
     }
     public interface IBindingCheck { BindingResult Check(string clientFolder); }
-    // The only implementation until task V1 ships client-bindings.json.
+    // Used to represent a legacy build with no offline binding check.
     public sealed class NoBindingManifest : IBindingCheck { public BindingResult Check(string clientFolder) => BindingResult.NotAvailable; }
     public enum VerdictKind { Allow, Warning, Block }
     [DataContract] public sealed class Verdict
@@ -160,6 +162,7 @@ namespace SoloStone
         [DataMember(Name="testedBuild")] public string TestedBuild;
         [DataMember(Name="foundBuild")] public string FoundBuild;
         [DataMember(Name="retryRunning")] public bool RetryRunning;
+        [DataMember(Name="clientMismatch",EmitDefaultValue=false)] public bool ClientMismatch;
         [DataMember(Name="reasons")] public string[] Reasons;
         [DataMember(Name="provisional")] public bool Provisional;
         // Exactly a tested client: version and hashes. Anything else gets one backup before play, warned or not.
@@ -194,7 +197,7 @@ namespace SoloStone
         // Pure. Signed data can move a client from Warning to Allow or block an exact hash set. It can never lift a Block.
         public static Verdict Decide(ClientFacts facts,TestedClient compiled,IEnumerable<TestedClient> signedTested,IEnumerable<KnownBadClient> signedKnownBad,BindingResult binding,IEnumerable<string> safetyFailures)
         {
-            var tested=(signedTested??new TestedClient[0]).Where(t=>t!=null && ClientVersion.IsVersion(t.Version)).ToArray();
+            var tested=(compiled.AlsoTested??Array.Empty<TestedClient>()).Concat(signedTested??Array.Empty<TestedClient>()).Where(t=>t!=null && ClientVersion.IsVersion(t.Version)).ToArray();
             string testedVersion=NewestSameMajor(compiled,tested);
             var safety=(safetyFailures??new string[0]).Where(s=>!string.IsNullOrEmpty(s)).ToArray();
             string found=ClientVersion.IsVersion(facts.Version)?facts.Version:null;
@@ -206,14 +209,16 @@ namespace SoloStone
                 return blocked;
             }
             if(found==null) return block(new[]{"SoloStone could not read it from the client files."});
-            if(ClientVersion.Major(facts.Version)!=ClientVersion.Major(compiled.Version))
-                return block(new[]{"This SoloStone release runs on Hearthstone "+ClientVersion.Major(compiled.Version)+" only, and your client is Hearthstone "+ClientVersion.Major(facts.Version)+"."});
             if(facts.Missing.Count!=0) return block(new[]{"Your client folder is incomplete: "+facts.Missing[0]+" is missing."});
+            Verdict mismatch(string reason) { var verdict=block(new[]{reason}); verdict.ClientMismatch=true; return verdict; }
             bool isCompiled=facts.Version==compiled.Version && SameHashes(facts.Files,compiled.Files);
             // Plan 2a: an exact hash set only, and never the release's own compiled tested client.
             if(!isCompiled && (signedKnownBad??new KnownBadClient[0]).Any(bad=>bad!=null && SameHashes(facts.Files,bad.Files)))
                 return block(new[]{"This exact client is on SoloStone's known-bad list."});
-            if(binding.State==BindingState.Failed) return block(new[]{"This client's code no longer matches SoloStone: "+binding.Reason});
+            if(binding.State==BindingState.Unreadable) return block(new[]{binding.Reason});
+            if(ClientVersion.Major(facts.Version)!=ClientVersion.Major(compiled.Version))
+                return mismatch("This SoloStone release runs on Hearthstone "+ClientVersion.Major(compiled.Version)+" only, and your client is Hearthstone "+ClientVersion.Major(facts.Version)+".");
+            if(binding.State==BindingState.Failed) return mismatch("This client's code no longer matches SoloStone: "+binding.Reason);
             bool provisional=binding.State==BindingState.NotAvailable;
             bool exact=isCompiled || tested.Any(t=>t.Version==facts.Version && SameHashes(facts.Files,t.Files));
             if(exact || SameMinor(facts.Version,compiled.Version) || tested.Any(t=>SameMinor(facts.Version,t.Version))) {

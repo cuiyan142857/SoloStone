@@ -46,6 +46,11 @@ namespace SoloStone
         public const string InstallUpdate = "Install this update";
         public const string RollBack = "Roll back";
         public const string RestoreBackup = "Restore backup";
+        public const string UpgradeClient = "Update client copy…";
+        public const string UpgradeClientGo = "Update client copy";
+        public const string UpgradeClientNoRollback = "Upgrade without rollback";
+        public const string DeleteClientBackup = "Delete backup copy";
+        public static string DeleteClientBackupText(long bytes) => bytes > 0 ? DeleteClientBackup + " (frees ~" + ClientUpgrade.Gb(bytes) + ")" : DeleteClientBackup;
         public const string Uninstall = "Uninstall…";
         public const string FixFirewall = "Reapply internet block";
         public const string UpdatesSwitch = "Check for updates";

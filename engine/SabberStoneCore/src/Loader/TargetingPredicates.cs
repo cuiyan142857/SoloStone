@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Linq;
 using SabberStoneCore.Enums;
 using SabberStoneCore.Model;
 using SabberStoneCore.Model.Entities;
@@ -115,26 +116,19 @@ namespace SabberStoneCore.Loader
 			= (c, card) => c.Hero.Weapon != null;
 
 		public static readonly AvailabilityPredicate ReqFriendlyMinionDiedThisGame
-			= (c, card) => c.GraveyardZone.Any(q => q is Minion m && m.ToBeDestroyed);
+			= (c, card) => c.Game.HistoryFacts.Query.Deaths().Any(death => death.ControllerId == c.Id);
 
 		public static AvailabilityPredicate ReqFriendlyMinionOfRaceDiedThisTurn(Race race)
 		{
 			return (c, card) =>
 			{
-				int num = c.NumFriendlyMinionsThatDiedThisTurn;
-				ReadOnlySpan<IPlayable> span = c.GraveyardZone.GetSpan();
-				for (int i = span.Length - 1, k = 0; k < num; --i)
-				{
-					if (span[i].Card.Type != CardType.MINION || !span[i].ToBeDestroyed)
-						continue;
-					k++;
-					if (span[i].Card.IsRace(race))
-						return true;
-				}
-
-				return false;
+				var history = c.Game.HistoryFacts.Query;
+				return history.FriendlyDeaths(c.Id, history.ThisTurn, race).Any();
 			};
 		}
+
+		public static AvailabilityPredicate ReqFriendlyMinionsOfRaceDiedThisGame(Race race) =>
+			(c, card) => c.Game.HistoryFacts.Query.FriendlyDeaths(c.Id, race: race).Any();
 
 		public static readonly AvailabilityPredicate ReqSecretZoneCapForNonSecret
 			= (c, card) => !c.SecretZone.IsFull;
@@ -210,7 +204,14 @@ namespace SabberStoneCore.Loader
 			if (count < 4)
 				return true;
 
-			int* ent = stackalloc int[4];
+			if (c.Game.FormatType == FormatType.FT_CLASSIC)
+            {
+                foreach (var id in card.Entourage)
+                    if (!System.Linq.Enumerable.Any(c.BoardZone, minion => minion.Card.IsSameCardAs(Cards.FromId(id)))) return true;
+                return false;
+            }
+
+            int* ent = stackalloc int[4];
 			ent[0] = 537;
 			ent[1] = 850;
 			ent[2] = 458;

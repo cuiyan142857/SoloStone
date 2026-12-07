@@ -22,12 +22,13 @@ namespace SabberStoneCore.Actions
         private const string ComponentPrefix = "generated/component/v1/";
         private static readonly GameTag[] Keywords = {
             GameTag.TAUNT, GameTag.CHARGE, GameTag.RUSH, GameTag.STEALTH, GameTag.DIVINE_SHIELD,
-            GameTag.WINDFURY, GameTag.LIFESTEAL, GameTag.POISONOUS, GameTag.REBORN,
+            GameTag.WINDFURY, GameTag.MEGA_WINDFURY, GameTag.LIFESTEAL, GameTag.POISONOUS, GameTag.REBORN,
             GameTag.CANT_BE_TARGETED_BY_SPELLS, GameTag.CANT_BE_TARGETED_BY_HERO_POWERS,
             GameTag.BATTLECRY, GameTag.DEATHRATTLE, GameTag.COMBO, GameTag.FREEZE,
             GameTag.CANT_ATTACK, GameTag.OVERLOAD, GameTag.ECHO, GameTag.REWIND, GameTag.TRADEABLE, GameTag.OUTCAST,
+            GameTag.PREPARE, GameTag.DECK_ACTION_COST,
             (GameTag)1824, (GameTag)4548, (GameTag)32, (GameTag)3744, (GameTag)4028,
-            DeathContextRules.CaptureDeath, DeathContextRules.PositionAnchor
+            BonusEffects.Elusive, CombatRules.Cleave, DeathContextRules.CaptureDeath, DeathContextRules.PositionAnchor
         };
 
         public static Card Creation(Card dragon, Card undead)
@@ -56,6 +57,7 @@ namespace SabberStoneCore.Actions
                 requirements[dragon.MustHaveTargetToPlay || undead.MustHaveTargetToPlay
                     ? PlayReq.REQ_TARGET_TO_PLAY : PlayReq.REQ_TARGET_IF_AVAILABLE] = 0;
             var result = Build(template, tags, dragon.Text + "\n" + undead.Text, requirements);
+            result.ConsumesHistory = dragon.ConsumesHistory || undead.ConsumesHistory;
             result.UseGeneratedTargeting();
             result.Dormant = dragon.Dormant ?? undead.Dormant; // Unpinned (owner ruling 2026-11-18, #181): a Dormant part makes the creation Dormant.
             result.Entourage = dragon.Entourage.Concat(undead.Entourage).Distinct().ToArray();
@@ -102,7 +104,7 @@ namespace SabberStoneCore.Actions
                 AssembleRules.FirstHalf, AssembleRules.SecondHalf })
                 if (source.Card[tag] != 0 && !tags.ContainsKey(tag)) tags[tag] = source[tag];
             bool watfin = source.Game.IdEntityDic.TryGetValue(source[GameTag.CREATOR],out var creator) && creator.Card.Id == "JAIL_EVENT_100";
-            if (!watfin && source.Card.Id != "CATA_470t1" && source.Card.Id != "JAIL_504t3p" && source.Card.Id != "ICC_828t" && source.Card.Id != "JAIL_EVENT_100t") return;
+            if (!watfin && source.Card.Id != "CATA_470t1" && source.Card.Id != "JAIL_504t3p" && source.Card.Id != "LOOTA_BOSS_50t" && source.Card.Id != "ICC_828t" && source.Card.Id != "JAIL_EVENT_100t") return;
             if (!watfin && source.Card[GameTag.MODULAR_ENTITY_PART_1] == 0) return;
             // Historical snapshots cannot consult the later live object or the uncomposed registry token.
             foreach (var tag in source.Card.Tags.Keys)
@@ -182,13 +184,14 @@ namespace SabberStoneCore.Actions
                 option.Power?.PowerTask?.Process(g, c, s, ComponentTarget(option, (IPlayable)s, t), new TaskStack());
         }
 
-        public static Card Potion(Card first, Card second)
+        // templateId: the potion card the composition wears (Aya's JAIL_504t3p; Dungeon Run's Mushroom Potion LOOTA_BOSS_50t).
+        public static Card Potion(Card first, Card second, string templateId = "JAIL_504t3p")
         {
             if (first == null || second == null || first.Id == second.Id ||
                 !CardSets.Client.Sets.AyaLotusKingpin.Ingredients.Contains(first.Id) ||
                 !CardSets.Client.Sets.AyaLotusKingpin.Ingredients.Contains(second.Id))
                 throw new ArgumentException("A lesser potion requires two distinct audited ingredients.");
-            var template = Cards.FromId("JAIL_504t3p");
+            var template = Cards.FromId(templateId);
             var tags = new Dictionary<GameTag, int>(template.Tags) {
                 [GameTag.MODULAR_ENTITY_PART_1] = first.AssetId,
                 [GameTag.MODULAR_ENTITY_PART_2] = second.AssetId,
@@ -198,6 +201,7 @@ namespace SabberStoneCore.Actions
             var requirements = new Dictionary<PlayReq, int>();
             if (first.Id == "CFM_621t2" || second.Id == "CFM_621t2") requirements[PlayReq.REQ_TARGET_TO_PLAY] = 0;
             var result = Build(template, tags, first.Text + "\n" + second.Text, requirements);
+            result.ConsumesHistory = first.ConsumesHistory || second.ConsumesHistory;
             result.Power = new Power { PowerTask = Chain(first.Power.PowerTask, second.Power.PowerTask) };
             return result;
         }

@@ -38,7 +38,7 @@ internal static class NativeBrandLabel
                 shadow.normal.textColor = new Color(0f, 0f, 0f, .85f);
                 styleSize = size; extent = text.CalcSize(content);
             }
-            FpsRect place = FpsCounterLayout.PlaceBrand(Screen.width, Screen.height, extent.x, extent.y);
+            FpsRect place = FpsCounterLayout.PlaceBrand(Screen.width, Screen.height, extent.x, extent.y, UniversalInputManager.UsePhoneUI);
             var area = new Rect(place.X, place.Y, place.Width, place.Height);
             float offset = Mathf.Max(1f, size / 14f);
             GUI.Label(new Rect(area.x + offset, area.y + offset, area.width, area.height), content, shadow);

@@ -155,7 +155,7 @@ internal static class PremiumProjectionTests
             }
             manager.Counts.Remove(a); // Normal copy of A is missing: it loads as a Normal ghost.
             var native = new CollectionDeck();
-            foreach (var card in entries) native.AddCard(card.Id, (TAG_PREMIUM)card.Premium, true);
+            foreach (var card in entries) native.AddCard(card.Id, (TAG_PREMIUM)card.Premium, 0, true);
             Check(NativeUIProbe.DeckEntries(native).Count(card => card.Id == b && card.Premium == 1) == 2
                 && NativeUIProbe.DeckEntries(native).Count(card => card.Id == a && card.Premium == 0) == 1
                 && native.GetSlots().Count(slot => slot.CardID == a && !slot.Owned) == 1, "native deck holds premium copies and a Normal ghost");

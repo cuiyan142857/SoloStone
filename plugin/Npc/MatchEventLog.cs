@@ -356,8 +356,9 @@ internal sealed class MatchEventLog
         touched.Add(e.Id);
         if (ent.Type == 0 && game.IdEntityDic.TryGetValue(e.Id, out var typed)) ent.Type = (int)typed.Card.Type;
         // The engine's FullEntity health tag is the current health for a fresh actor; the log tracks max health + damage.
-        // A summon created in PLAY already carries the maximum (CarriesMaximumHealth), as a SHOW_ENTITY does.
-        if (ent.Damage != 0 && ent.Type == (int)CardType.MINION && !full.CarriesMaximumHealth()) ent.Health += ent.Damage;
+        // A summon created in PLAY already carries the maximum (CarriesMaximumHealth), as a SHOW_ENTITY does, and a reset
+        // row (Rewind) snapshots BaseHealth (#277): in both cases Damage rides along as its own tag, never inside Health.
+        if (ent.Damage != 0 && ent.Type == (int)CardType.MINION && !inReset && !full.CarriesMaximumHealth()) ent.Health += ent.Damage;
         if (setup || inReset) { Count(ent.Controller, ent.Zone, 1); if (inReset) resetEntities++; return; }
         if (ent.Type == (int)CardType.ENCHANTMENT)
         {

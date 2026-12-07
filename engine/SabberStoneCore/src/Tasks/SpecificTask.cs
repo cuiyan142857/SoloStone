@@ -63,7 +63,7 @@ namespace SabberStoneCore.Tasks
 					ReadOnlySpan<Minion> minions = p.Controller.BoardZone.GetSpan();
 					Span<int> notContained = stackalloc int[4];
 					int k = 0;
-					var entourage = LegacyGenerationV1.Entourage(p.Card);
+					var entourage = p.Game.FormatType == FormatType.FT_CLASSIC ? p.Card.Entourage : LegacyGenerationV1.Entourage(p.Card);
 					for (int i = 0; i < entourage.Length; i++)
 					{
 						string id = entourage[i];
@@ -71,7 +71,7 @@ namespace SabberStoneCore.Tasks
 						for (int j = 0; j < minions.Length; j++)
 						{
 							Minion m = minions[j];
-							if (id == m.Card.Id)
+							if (id == m.Card.Id || p.Game.FormatType == FormatType.FT_CLASSIC && m.Card.Id == "VAN_" + id)
 							{
 								flag = true;
 								break;
@@ -89,9 +89,23 @@ namespace SabberStoneCore.Tasks
 
 		public static ISimpleTask Betrayal
 			=> ComplexTask.Create(
-				new GetGameTagTask(GameTag.ATK, EntityType.TARGET),
 				new IncludeAdjacentTask(EntityType.TARGET),
-				new DamageNumberTask(EntityType.STACK));
+				new CustomTask((game, controller, source, target, stack) =>
+				{
+					if (target is not Minion attacker) return;
+					int attack = attacker.AttackDamage;
+					if (attack <= 0) return;
+					if (game.History) game.PowerHistory.TargetRange(stack.Playables, EntityType.STACK);
+					// The whole two-neighbour wave is one Lifesteal hit batch of the targeted minion.
+					bool collectLifesteal = HealingRules.BeginDamage(attacker);
+					try
+					{
+						using var wave = game.History ? game.PowerHistory.DamageWave(stack.Playables.Count) : null;
+						foreach (var neighbor in stack.Playables.OfType<Minion>())
+							Generic.DamageCharFunc(attacker, neighbor, attack, false);
+					}
+					finally { if (collectLifesteal) HealingRules.EndDamage(attacker); }
+				}));
 
 		public static ISimpleTask JusticarTrueheart
 			=> ComplexTask.Create(
@@ -215,6 +229,40 @@ namespace SabberStoneCore.Tasks
 				t.CardTarget = playTargets.RandomElement(g.Random).Id;
 				g.OnRandomHappened(true);
 				return;
+			});
+
+		/// <summary>Jeeves: at the end of each player's turn, that player (the one whose turn ends, not the owner) draws until they hold 3 cards.
+		/// The number of draws is fixed when the effect starts, so an empty deck costs Fatigue per missing card and cannot loop.</summary>
+		public static ISimpleTask Jeeves =>
+			new CustomTask((g, c, s, t, stack) =>
+			{
+				var player = g.CurrentPlayer;
+				int missing = 3 - player.HandZone.Count;
+				for (int i = 0; i < missing; i++)
+				{
+					Generic.Draw(player);
+					if (g.State == State.COMPLETE) break;
+				}
+			});
+
+		/// <summary>Kezan Mystic: take control of a random enemy Secret that the controller does not already hold (no duplicate Secrets)
+		/// while the Secret area has room. The Secret's trigger is re-armed for the new controller.</summary>
+		public static ISimpleTask KezanMystic =>
+			new CustomTask((g, c, s, t, stack) =>
+			{
+				if (c.SecretZone.IsFull) return;
+				var candidates = new List<Spell>();
+				foreach (var secret in c.Opponent.SecretZone)
+					if (secret.IsSecret && !secret.IsQuest && !c.SecretZone.HasSameCard(secret.Card)) candidates.Add(secret);
+				if (candidates.Count == 0) return;
+				var stolen = candidates[g.Random.Next(candidates.Count)];
+				g.OnRandomHappened(true);
+				c.Opponent.SecretZone.Remove(stolen);
+				stolen.Controller = c;
+				stolen[GameTag.CONTROLLER] = c.PlayerId;
+				c.SecretZone.Add(stolen);
+				stolen.IsExhausted = g.CurrentPlayer == c; // a Secret cannot trigger on its controller's own turn
+				stolen.Power?.Trigger?.Activate(stolen);
 			});
 
 		public static ISimpleTask CuriousGlimmerroot
@@ -453,7 +501,7 @@ namespace SabberStoneCore.Tasks
 
 		public static ISimpleTask ExplosiveRunes
 			=> ComplexTask.Create(
-				new ConditionTask(EntityType.EVENT_SOURCE, SelfCondition.IsNotDead, SelfCondition.IsNotUntouchable),
+				new ConditionTask(EntityType.EVENT_SOURCE, SelfCondition.IsStillInPlay),
 				new FlagTask(true, ComplexTask.Secret(
 					new IncludeTask(EntityType.SOURCE),
 					new IncludeTask(EntityType.EVENT_SOURCE, null, true),
@@ -475,22 +523,25 @@ namespace SabberStoneCore.Tasks
 
 		public static ISimpleTask DiamondSpellstone(int i)
 		{
+			// Keep the callback path used by archived task lists.
 			return ComplexTask.Create(
-				new IncludeTask(EntityType.GRAVEYARD),
-				new FuncPlayablesTask(list =>
+				new CustomTask((game, controller, source, target, stack) =>
 				{
-					list[0].Game.OnRandomHappened(true);
-					Util.DeepCloneableRandom rnd = list[0].Game.Random;
-					return list
-						.Where(p => p is Minion && p.ToBeDestroyed)
-						.Select(p => p.Card)
-						.Distinct(CardIdentity.Comparer) // one resurrected per different card, a reprint is the same card (#225)
-						.OrderBy(p => rnd.Next())
-						.Take(i)
-						.Select(p => Entity.FromCard(list[0].Controller, Cards.FromId(p.Id)))
-						.ToList();
-				}),
-				new SummonStackTask());
+					var pool = game.HistoryFacts.Query.FriendlyDeaths(controller.Id)
+						.Select(death => death.Definition.ReadDefinition())
+						.Distinct(CardIdentity.Comparer) // A reprint is the same card (#225).
+						.ToArray();
+					game.OnRandomHappened(true);
+					Util.DeepCloneableRandom rnd = game.Random;
+					var selected = pool.OrderBy(card => rnd.Next()).Take(i).ToArray();
+					stack.Playables = Array.Empty<IPlayable>(); // Archived lists still run SummonStackTask after this callback.
+					foreach (var card in selected)
+					{
+						if (controller.BoardZone.IsFull) break;
+						var minion = (Minion)Entity.FromCard(controller, card);
+						Generic.SummonBlock(game, minion, -1, source);
+					}
+				}));
 		}
 
 		public static ISimpleTask Kingsbane
@@ -593,7 +644,18 @@ namespace SabberStoneCore.Tasks
 				Controller c = p.Controller;
 				Controller op = c.Opponent;
 
+				// A held-cost aura rides the zone object it registered on and the entities it discounted; swapping
+				// the zone objects alone would hand both to the other controller. Detach the deck auras (and their
+				// discounts) first, swap, then rebind each aura to its controller's new deck and re-apply it there.
 				DeckZone temp = c.DeckZone;
+				DeckZone other = op.DeckZone;
+				Auras.Aura[] deckAuras = temp.Auras.Concat(other.Auras).Distinct().ToArray();
+				foreach (var aura in deckAuras)
+					foreach (var card in temp.Concat(other))
+						aura.DeApply(card);
+				temp.Auras.Clear();
+				other.Auras.Clear();
+
 				temp.ForEach(x =>
 				{
 					x.Controller = op;
@@ -608,6 +670,15 @@ namespace SabberStoneCore.Tasks
 				c.DeckZone.Controller = c;
 				op.DeckZone = temp;
 				temp.Controller = op;
+
+				// The swapped decks are re-registered per target controller; queue re-application for the new decks.
+				foreach (var aura in deckAuras)
+				{
+					DeckZone deck = aura.Type == Auras.AuraType.OP_HAND_AND_DECK
+						? aura.Owner.Controller.Opponent.DeckZone : aura.Owner.Controller.DeckZone;
+					deck.Auras.Add(aura);
+					deck.ForEach(aura.EntityAdded);
+				}
 
 				return 0;
 			});
@@ -756,8 +827,7 @@ namespace SabberStoneCore.Tasks
 		public static ISimpleTask CastRandomSecret(CardClass cardClass) =>
 			new CustomTask((g,c,s,t,stack) =>
 			{
-				// Preserve legacy-only casting; modern quests share the secret capacity.
-				if (c.SecretZone.ModernQuests.Count != 0 && c.SecretZone.IsFull) return;
+				if (c.SecretZone.IsFull) return;
 				Card[] cardsList = ClassSecrets(g, cardClass, s)
 					.Where(card => !c.SecretZone.HasSameCard(card)).ToArray();
 				// A match pool can hold no secret for a class (frozen lists always did); nothing to cast then.

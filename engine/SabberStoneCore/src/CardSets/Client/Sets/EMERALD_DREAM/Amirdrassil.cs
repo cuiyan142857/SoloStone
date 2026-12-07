@@ -23,12 +23,18 @@ namespace SabberStoneCore.CardSets.Client.Sets
             card.Implemented = true;
             card.ExcludeFromLegacyRandomPools = true;
             card.Power = new Power { LocationActivation = new LocationActivation {
-                RequiresFreeSlot = true,
+                // A full board skips only the summon; Armor, draw, Mana refresh and the charge are always paid.
+                // The final charge keeps the summoning-location clear, so its slot is free for the last summon (#325).
+                RequiresFreeSlot = false,
+                ClearsSlotBeforeFinalEffect = true,
                 Task = new CustomTask((g, c, s, t, stack) => {
                     int n = ((BoardObject)s).Location.UsesCompleted + 1;
                     var context = new EffectContext(g, c.Id, s.Id, stack: new TaskStack { Number = n });
-                    var minion = context.PickRandomCard(Pool(), PoolCostBinding.StackNumber, 115631);
-                    if (minion != null) context.SummonAtLocation(minion.Id);
+                    if (!c.BoardZone.IsFull)
+                    {
+                        var minion = context.PickRandomCard(Pool(), PoolCostBinding.StackNumber, 115631);
+                        if (minion != null) context.SummonAtLocation(minion.Id);
+                    }
                     c.Hero.Armor += n;
                     context.Draw(n);
                     context.RefreshMana(n);

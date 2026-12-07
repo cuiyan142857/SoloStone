@@ -11,14 +11,18 @@ internal static class SnapshotSchemaExtensionProof
     private const int PublishedTypeCount = 468;
     private const string PublishedIdsHash = "a2f7816f12d372b71fefa8c7548bc7c397ad64afac855106eee702a50289f8f9";
     private const string PublishedFingerprint = "fNh+dw2OJ5+KWAYh/kI4LhrCuS/1BcGcF2/GPU8jtJ4=";
+    // Full reviewed type table at b94071d1; Track 3 reuses existing snapshot types.
+    private const int HeadTypeCount = 500;
+    private const string HeadIdsHash = "1a3e07b52bc2bff3c323a57f94781d638ad09d904450fa2162ccd83db6a8221a";
 
     [GroupProof("snapshot-schema-ids")]
     internal static void Run()
     {
         var types = (Type[])typeof(SnapshotSchema).GetField("Types", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
-        string published = string.Join("\n", types.Take(PublishedTypeCount).Select((type, id) => id + ":" + type.FullName));
-        string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(published))).ToLowerInvariant();
-        Core2026Proof.Check(hash == PublishedIdsHash, "all published snapshot type IDs retain the reviewed pre-achievements mapping");
+        Core2026Proof.Check(IdsHash(types, PublishedTypeCount) == PublishedIdsHash,
+            "all published snapshot type IDs retain the reviewed pre-achievements mapping");
+        Core2026Proof.Check(types.Length >= HeadTypeCount && IdsHash(types, HeadTypeCount) == HeadIdsHash,
+            $"all {HeadTypeCount} reviewed snapshot type IDs stay stable; extensions must append");
         Core2026Proof.Check(SnapshotSchema.Id(typeof(HistoryRecorder.PlayerActionScope)) >= PublishedTypeCount
             && SnapshotSchema.Id(typeof(HistoryRecorder).GetNestedType("TransferScope", BindingFlags.NonPublic)) >= PublishedTypeCount,
             "both achievement recorder scopes append after the published schema");
@@ -38,6 +42,12 @@ internal static class SnapshotSchemaExtensionProof
         bool rejected = false;
         try { Game.LoadSnapshot(incompatible.ToArray()); } catch (SerializationException) { rejected = true; }
         Core2026Proof.Check(rejected, "old snapshot fingerprint rejects incompatible layout without migration");
-        Console.WriteLine("PASS snapshot schema IDs: complete published mapping stable; recorder scopes appended; incompatible fingerprint rejected");
+        Console.WriteLine($"PASS snapshot schema IDs: {HeadTypeCount} reviewed IDs stable; incompatible fingerprint rejected");
+    }
+
+    private static string IdsHash(Type[] types, int count)
+    {
+        string prefix = string.Join("\n", types.Take(count).Select((type, id) => id + ":" + type.FullName));
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(prefix)));
     }
 }

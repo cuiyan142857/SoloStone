@@ -1,6 +1,7 @@
 using HsSim;
 using SabberStoneCore.Actions;
 using SabberStoneCore.Enums;
+using SabberStoneCore.Kettle;
 using SabberStoneCore.Model;
 using SabberStoneCore.Model.Entities;
 using SabberStoneCore.Tasks.PlayerTasks;
@@ -19,6 +20,18 @@ internal static class CompanionProof
     {
         var g = ImbueProof.Make(CardClass.HUNTER); var p = g.Player1;
         Core2026Proof.Check(Roster(p).SequenceEqual(new[] { "NEW1_032", "NEW1_033", "NEW1_034" }), "default companion order");
+        foreach (var id in new[] { "MEND_300", "MEND_303", "MEND_307" })
+        {
+            var previous = Roster(p).Select(card => Cards.FromId(card).AssetId).ToArray();
+            int cursor = g.PowerHistory.Full.Count;
+            Play(g, p, id);
+            var reveals = g.PowerHistory.Full.Skip(cursor).OfType<PowerHistoryCardUpgrade>().ToArray();
+            Core2026Proof.Check(reveals.Select(row => row.PreviousDbfId).SequenceEqual(previous)
+                && reveals.Select(row => row.CardId).SequenceEqual(Roster(p))
+                && reveals.All(row => row.Player == p.PlayerId), id + " reveals each old and new companion in slot order");
+            if (p.Choice != null) PlayerDecisionProof.Answer(g, p.Choice.Choices[0]);
+        }
+        g = ImbueProof.Make(CardClass.HUNTER); p = g.Player1;
         Upgrade(p, 1);
         var first = Roster(p);
         Core2026Proof.Check(first.Length == 3 && first.All(id => Cards.FromId(id).Cost == 4 && Cards.FromId(id).IsRace(Race.BEAST)),

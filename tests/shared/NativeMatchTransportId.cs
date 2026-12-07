@@ -14,6 +14,8 @@ internal static class TransportCardIdMirror
             return size >= 20 ? "CFM_712_t20" : size >= 7 ? "CFM_712_t07" : size >= 4 ? "CFM_712_t04" : "CFM_712_t01";
         switch (cardId)
         {
+            // EX1_323 is a hero in the client. The legacy engine recipe plays the original minion.
+            case "EX1_323": return "VAN_EX1_323";
             case "CS2_034": return "HERO_08bp";
             case "CS2_102": return "HERO_01bp";
             case "CS1h_001": return "HERO_09bp";

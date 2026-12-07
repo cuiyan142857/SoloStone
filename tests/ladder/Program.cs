@@ -18,10 +18,14 @@ static void CheckCollection(LocalProfile profile, int classicCount, int classicC
 {
     var owned = profile.Collection;
     // No virtual Fabled/sideboard ownership (owner 2026-10-30): the collection is the ledger plus Core grants.
-    var classic = owned.Where(entry => !LocalCardCatalog.IsCore(entry.Key)).ToArray();
+    var freeClassic = Cards.All.Where(c => c.Id.StartsWith("VAN_", StringComparison.Ordinal) && c.Collectible &&
+        c.Rarity == Rarity.FREE).ToDictionary(c => c.Id, c => c.MaxAllowedInDeck);
+    Check(freeClassic.All(entry => owned.TryGetValue(entry.Key, out int copies) && copies == entry.Value),
+        "free Classic grants match the installed catalog");
+    var classic = owned.Where(entry => !LocalCardCatalog.IsCore(entry.Key) && !freeClassic.ContainsKey(entry.Key)).ToArray();
     var core = LocalCoreProgression.Owned(profile.ClassXp);
     Check(classic.Length == classicCount && classic.Sum(entry => entry.Value) == classicCopies
-        && owned.Count == classicCount + core.Count
+        && owned.Count == classicCount + core.Count + freeClassic.Count
         && core.All(entry => owned.TryGetValue(entry.Key, out int copies) && copies == entry.Value), message);
 }
 static void Reject(Action action, string message)

@@ -69,6 +69,7 @@ namespace SabberStoneCore.Actions
         {
             if (!Definitions.TryGetValue(spell.Card.AssetId, out var definition))
                 throw new ArgumentException("No timed Aura recipe: " + spell.Card.Id);
+            if (spell.Controller.SecretZone.IsFull) return null;
             if (IsActive(spell))
             {
                 var original = spell;

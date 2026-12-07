@@ -85,13 +85,20 @@ namespace SabberStoneCore.Actions
         {
             var c = card.Controller; var game = c.Game;
             if (game.State == State.COMPLETE) return false;
+            if (game.Resolution.HasSuspendedEffect) throw new InvalidOperationException("Cannot autoplay over a pending decision.");
+            if (card is Unknown && game.HistoryFacts.IsProjected)
+            {
+                // A fair simulation can consume a hidden card, but has no definition to resolve.
+                card.Zone?.Remove(card);
+                c.GraveyardZone.Add(card);
+                return false;
+            }
             if ((card is Minion || card is BoardObject) && c.BoardZone.IsFull)
             {
                 if (drawWhenFull && card.Zone == c.DeckZone) Generic.Draw(c, card);
-                else { Generic.RemoveFromZone(c, card); c.GraveyardZone.Add(card); }
+                else { card.Zone?.Remove(card); c.GraveyardZone.Add(card); }
                 return false;
             }
-            if (game.Resolution.HasSuspendedEffect) throw new InvalidOperationException("Cannot autoplay over a pending decision.");
             using var resolution = game.Resolution.Enter(ResolutionKind.EffectResolution, card.Id);
             int previous = c[Active], automatic = c[Generic.AutomaticDecisionTag];
             var pending = c.Choice;
@@ -100,7 +107,7 @@ namespace SabberStoneCore.Actions
             IDisposable effectPlay = null;
             try
             {
-                int mode = card.ChooseOne && !c.ChooseBoth ? game.Random.Next(1, card.ChooseOnePlayables.Length + 1) : 0;
+                int mode = card.ChooseOne && !Generic.UsesChooseBoth(card) ? game.Random.Next(1, card.ChooseOnePlayables.Length + 1) : 0;
                 var profile = card is Spell spellProfile ? Generic.SpellTargetingProfile(spellProfile, mode)
                     : mode > 0 ? card.ChooseOnePlayables[mode - 1] : card;
                 ICharacter target = null;

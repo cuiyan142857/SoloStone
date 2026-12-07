@@ -15,9 +15,9 @@ using System.Reflection.PortableExecutable;
 // instead; these checks fail if a client update changes those IL shapes.
 internal static class PackHookIlChecks
 {
-    internal static void Run(string root, Action<bool, string> check)
+    internal static void Run(string gameReferences, Action<bool, string> check)
     {
-        using var pe = new PEReader(File.OpenRead(Path.Combine(root, "references/game/Assembly-CSharp.dll")));
+        using var pe = new PEReader(File.OpenRead(Path.Combine(gameReferences, "Assembly-CSharp.dll")));
         var metadata = pe.GetMetadataReader();
         TypeDefinition Type(string name, string space = "") => metadata.GetTypeDefinition(metadata.TypeDefinitions.Single(handle => {
             var type = metadata.GetTypeDefinition(handle);

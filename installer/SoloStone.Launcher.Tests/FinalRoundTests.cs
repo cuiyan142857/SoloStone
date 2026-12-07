@@ -155,7 +155,7 @@ static partial class Program
         // The launch uses it, and nothing is left of the settings guard.
         string host=Source("WindowsHost.cs");
         Check(host.Contains("-uid \"+ClientIdentity.GameUid") && !host.Contains("HSNativeUIPrototype") && ClientIdentity.GameUid=="SoloStone","the installed launcher owns its uid");
-        Check(!host.Contains("Guard(") && !host.Contains("Watched") && !host.Contains("watch") && !File.Exists(Path.Combine(AppContext.BaseDirectory,"launcher-source","RegistryGuard.cs")),"the launch no longer saves, polls or restores a registry key");
+        Check(!host.Contains("Guard(") && !host.Contains("Watched") && !host.Replace("Stopwatch","").Contains("watch") && !File.Exists(Path.Combine(AppContext.BaseDirectory,"launcher-source","RegistryGuard.cs")),"the launch no longer saves, polls or restores a registry key (its Stopwatch is the launch wait's monotonic clock, #197)");
         Check(!host.Contains("D:\\\\"),"no read of the player's install folder");
         var off=new FakeLauncherOps { Resumed=ResumeOutcome.HandedOff }; new LauncherRunner(new LauncherModel(),off,Inline).Start(System.Threading.CancellationToken.None);
         Check(off.Calls.Contains("Resume") && !off.Calls.Contains("Status"),"a launcher that hands off to a helper reads no status and offers nothing");
@@ -448,10 +448,16 @@ static partial class Program
         Check(cBackups.SavesUnchanged(manifest,c.Saves),"and all of that came back");
         var gone=NewFixture(temp); var goneBackups=new Backups(gone.Root); var goneManifest=goneBackups.Verified(goneBackups.Create(gone.Saves,Path.Combine(gone.Client,"BepInEx","config"),"1.0.0"));
         FsOps.DeleteTree(gone.Saves); Check(!goneBackups.SavesUnchanged(goneManifest,gone.Saves),"a save folder that is gone is a change");
-        // A pending match still refuses before any of this.
-        var p=NewFixture(temp); var pOffer=Offer(p,"2.0.0"); PlayerStart(p,pOffer,"start:3"); int pHandOffs=p.Host.HandOffs;
+        // A stored pending match no longer refuses (#149: the game settles it on its next start); a
+        // running game's save lock still does, before any of this, with no backup spent.
+        var p=NewFixture(temp); var pOffer=Offer(p,"2.0.0"); PlayerStart(p,pOffer,"start:3");
         File.WriteAllText(Path.Combine(p.Saves,"profile.xml"),ProfileXml(15,"<Match>open</Match>"));
-        Check(PlayerStart(p,pOffer).Outcome==UpdateOutcome.Refused && p.Host.HandOffs==pHandOffs && new Backups(p.Root).List().Length==1,"a pending match still refuses, with no backup spent");
+        Check(PlayerStart(p,pOffer).Outcome==UpdateOutcome.Swapped,"a stored pending match updates without a refusal (#149)");
+        var q=NewFixture(temp); var qOffer=Offer(q,"2.0.0"); PlayerStart(q,qOffer,"start:3"); int qHandOffs=q.Host.HandOffs;
+        using(var held=new FileStream(Path.Combine(q.Saves,"profile.xml.lock"),FileMode.CreateNew,FileAccess.Write,FileShare.None)) {
+            Check(PlayerStart(q,qOffer).Outcome==UpdateOutcome.Refused && q.Host.HandOffs==qHandOffs && new Backups(q.Root).List().Length==1,"a running game's save lock still refuses, with no backup spent");
+        }
+        File.Delete(Path.Combine(q.Saves,"profile.xml.lock"));
     }
     [System.Runtime.InteropServices.DllImport("libc", EntryPoint="geteuid")] static extern uint GetEffectiveUserId();
     static bool RunsAsRoot() => !OperatingSystem.IsWindows() && GetEffectiveUserId()==0;

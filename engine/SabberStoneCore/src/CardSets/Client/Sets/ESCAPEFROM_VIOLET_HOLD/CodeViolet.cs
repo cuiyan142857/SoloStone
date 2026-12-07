@@ -37,8 +37,7 @@ namespace SabberStoneCore.CardSets.Client.Sets
         private static int OtherCasts(IPlayable source)
         {
             var history = source.Game.HistoryFacts.Query;
-            return history.Casts(history.ThisTurn).Count(f => f.ControllerId == source.Controller.Id
-                && f.EntityId != source.Id && f.CasterKind == HistoryCastKind.Player && f.Outcome == HistoryCastOutcome.Completed);
+            return history.PlayerCastsThisTurn(source.Controller.Id).Count(f => f.EntityId != source.Id);
         }
     }
 }

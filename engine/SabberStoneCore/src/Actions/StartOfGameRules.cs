@@ -11,7 +11,11 @@ namespace SabberStoneCore.Actions
     public static class StartOfGameRules
     {
         public const GameTag Pending = (GameTag)32600;
-        public static bool IsInternalTag(GameTag tag) => (int)tag >= 32600 && (int)tag <= 32602;
+        /// <summary>A run's loadout card (AddLoadout): both players are shown it, so the opponent AI's fair view may keep it.
+        /// Any other set-aside Start of Game card (an unchosen Discover option) stays private.</summary>
+        public const GameTag Loadout = (GameTag)32603;
+        internal const GameTag StartingHand = (GameTag)32604;
+        public static bool IsInternalTag(GameTag tag) => tag == Pending || tag == Loadout || tag == StartingHand;
         private static readonly Dictionary<int, (Action<IPlayable> Effect, Func<Controller,bool> Eligible, int Priority)>
             Definitions = new Dictionary<int, (Action<IPlayable>, Func<Controller,bool>, int)>();
 
@@ -26,6 +30,23 @@ namespace SabberStoneCore.Actions
         }
 
         public static bool HasEffect(Card card) => card != null && Definitions.ContainsKey(card.AssetId);
+
+        /// <summary>Run modes' loadout (Dungeon Run's passive treasures): each card is set aside for its owner before the
+        /// deal and resolves with the other Start of Game sources after both mulligans. A card without a declared Start of
+        /// Game effect would do nothing, so it is refused.</summary>
+        internal static void AddLoadout(Controller owner, IReadOnlyList<string> cardIds)
+        {
+            if (cardIds == null) return;
+            foreach (string id in cardIds)
+            {
+                Card card = Cards.FromId(id);
+                if (!Definitions.TryGetValue(card.AssetId, out var definition))
+                    throw new InvalidOperationException("Loadout card " + id + " declares no Start of Game effect.");
+                IPlayable source = Entity.FromCard(owner, card, new EntityData { [GameTag.ZONE] = (int)Zone.SETASIDE }, owner.SetasideZone);
+                source[Pending] = definition.Eligible == null || definition.Eligible(owner) ? 1 : -1;
+                source[Loadout] = 1;
+            }
+        }
 
         /// <summary>Only for debug scenario staging between the deal and MainBegin.</summary>
         public static bool Stage(IPlayable source)

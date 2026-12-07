@@ -14,10 +14,10 @@ internal static partial class PoweredUpGlowTests
         try
         {
             using (var profile = new LocalProfile(path))
-            foreach (var recipe in LocalShop.Default.Library.Recipes.OrderBy(recipe => recipe.Id == "pure-paladin" ? 0 : 1))
+            foreach (var recipe in LocalShop.Default.Recipes.OrderBy(recipe => recipe.Id == "pure-paladin" ? 0 : 1))
             {
                 var built = LocalShop.Default.Library.BuildDeck(recipe, _ => 0).Deck;
-                var draft = profile.CreateDraft(recipe.Name, recipe.Hero);
+                var draft = profile.CreateDraft(recipe.Name, recipe.Hero, recipe.IsClassic ? LocalProfile.ClassicFormat : LocalProfile.StandardFormat);
                 var collection = profile.Collection.OrderBy(row => row.Key).ToArray();
                 var working = B18Deck(draft, built.CardIds);
                 working.SetRuneOrder(NativeDeckRunes.Order(draft.Hero, built.CardIds));

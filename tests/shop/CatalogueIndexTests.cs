@@ -11,6 +11,7 @@ internal static class CatalogueIndexTests
         // #87: the engine's Standard rule (active-meta sets incl. Core 1637 and listed extras); a CORE_ prefix alone is not enough.
         bool IsStandard(SabberStoneCore.Model.Card card) => card.Collectible && card.Implemented && LocalCardCatalog.IsStandard(card);
         var ledger = LocalCardCatalog.Current.Concat(standard)
+            .Concat(all.Where(card => Cards.IsFormatLegal(card, SabberStoneCore.Enums.FormatType.FT_CLASSIC)))
             .Concat(OfflinePoolPolicy.Load().Members.Where(row => row.Scope == "Standard").Select(row => row.CardId)
                 .Concat(SabberStoneCore.CardSets.Client.StandardSets.CollectibleIds).Select(Cards.FromId).Where(IsStandard))
             .Concat(all.Where(card => extras.Contains(card.Id) && IsStandard(card)))

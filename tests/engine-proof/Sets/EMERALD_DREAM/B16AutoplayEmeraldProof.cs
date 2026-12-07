@@ -10,8 +10,48 @@ internal static class B16AutoplayEmeraldProof
     {
         StandardSetsProof.Case("EDR_031", Unpinned_Ohnahra);
         Unpinned_OhnahraCastsCrossClassHeraldSpell();
+        OhnahraWithMaskedDeck();
+        ProjectedUnknownWithoutZone();
         StandardSetsProof.Case("FIR_907", Amirdrassil);
     }
+
+    private static void ProjectedUnknownWithoutZone()
+    {
+        var original = QuestLifecycleProof.Fixture();
+        var projected = FairBotState.Create(original, original.Player1.PlayerId, 17, DeckStyle.Value).FingerprintGame;
+        var p = projected.Player1;
+        var unknown = p.DeckZone.Remove(p.DeckZone.TopCard);
+        Core2026Proof.Check(unknown is Unknown && unknown.Zone == null, "detached projected card is Unknown and unzoned");
+        Core2026Proof.Check(!AutoPlayRules.Play(unknown, p.Hero) && unknown.Zone == p.GraveyardZone,
+            "projected autoplay retires an unzoned Unknown safely");
+
+        var held = Add(p, "CS2_182");
+        Play(projected, p, "CATA_897");
+        Core2026Proof.Check(projected.Resolution.HasSuspendedEffect && p.Choice.Choices.Contains(held.Id),
+            "projected game has a pending Battlecry decision");
+        var next = p.DeckZone.TopCard;
+        bool rejected = false;
+        try { AutoPlayRules.Play(next, p.Hero); }
+        catch (InvalidOperationException error) when (error.Message == "Cannot autoplay over a pending decision.") { rejected = true; }
+        Core2026Proof.Check(rejected && next is Unknown && next.Zone == p.DeckZone && projected.Resolution.HasSuspendedEffect,
+            "projected autoplay checks the pending decision before consuming an Unknown");
+    }
+    private static void OhnahraWithMaskedDeck()
+    {
+        var game = QuestLifecycleProof.Fixture();
+        var p = game.Player1;
+        Summon(p, "EDR_031");
+        var fair = FairBotState.Create(game, p.PlayerId, 17, DeckStyle.Value);
+        var deck = fair.FingerprintGame.Player1.DeckZone;
+        Core2026Proof.Check(deck.TopCard is Unknown, "Ohnahra fixture masks the deck's identities");
+        int count = deck.Count;
+        var simulated = fair.ForReplyEndTurn().FingerprintGame;
+        Core2026Proof.Check(simulated.Player1.DeckZone.Count == count - 3
+            && simulated.Player1.GraveyardZone.Count(card => card is Unknown) == 3
+            && simulated.Player1.BoardZone.Count == 1 && p.DeckZone.Count == count,
+            "Ohnahra consumes three anonymous cards without resolving hidden effects or mutating the live game");
+    }
+
     private static void Unpinned_OhnahraCastsCrossClassHeraldSpell()
     {
         var game = LocationProofs.Game(); var p = game.Player1;

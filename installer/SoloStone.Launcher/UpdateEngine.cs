@@ -231,7 +231,10 @@ namespace SoloStone
             scan.Count++; scan.MaxVersion=Math.Max(scan.MaxVersion,version);
             string pack=node.SelectSingleNode("PackRevealPending")?.InnerText;
             if(pack!="false" && pack!="true") { bad("unknown pack state"); return; }
-            if(HasContent(node.SelectSingleNode("Pending"))) scan.Pending=scan.Pending??"A match is still pending. Finish or concede it in the game first.";
+            // #149: a stored <Pending> match alone never blocks an update, rollback or restore. The game settles an
+            // interrupted match itself on its next start (a real match is booked Abandoned, a debug match dropped:
+            // LocalProfile.RecoverInterrupted), and the running game is already refused by the .lock check above.
+            // Rewards and pack reveals have no such settle-on-start path, so they still wait for the player.
             if(HasContent(node.SelectSingleNode("PendingRewardPresentationId"))) scan.Pending=scan.Pending??"Match rewards are still waiting. Open the game and collect them first.";
             if(pack=="true") scan.Pending=scan.Pending??"A pack reveal is still pending. Open the game and finish it first.";
         }
@@ -321,11 +324,12 @@ namespace SoloStone
         string SaveRoot { get; }
         string IdleProblem(); // Game or Battle.net running. Null when clear.
         // Runs the STAGED launcher's check-client. A verdict or crashed launcher is a result. Throw when the check itself could not run: that is retried.
-        Verdict CheckStaged(string stagedApp,string root);
+        Verdict CheckStaged(string stagedApp,string root,string source=null,bool prepared=false);
+        IEnumerable<string> RegisteredFolders();
         // True when this process's own image is the app folder's launcher. That file can only be replaced from another process.
         bool RunningFrom(string folder);
         // These start another launcher and return. The caller's process then exits, and the other one waits for that before it touches anything.
-        void HandOffSwap(string stagedApp,string version);
+        void HandOffSwap(string stagedApp,string version,string source=null,bool acceptWarning=false);
         void HandOffUndo(string helperFolder);
     }
     [DataContract] public sealed class HeldUpdate
@@ -347,6 +351,11 @@ namespace SoloStone
         [DataMember(Name="src")] public string Src;
         [DataMember(Name="dst")] public string Dst;
         [DataMember(Name="sha")] public string Sha;
+    }
+    [DataContract] public sealed class ClientSwap
+    {
+        [DataMember(Name="started")] public int Started=-1;
+        [DataMember(Name="hadBackup")] public bool HadBackup;
     }
     [DataContract] public sealed class SwapJournal
     {
@@ -371,8 +380,9 @@ namespace SoloStone
         [DataMember(Name="moves")] public List<SwapMove> Moves;
         [DataMember(Name="before")] public InstallRecord Before;
         [DataMember(Name="after")] public InstallRecord After;
+        [DataMember(Name="clientSwap", EmitDefaultValue=false)] public ClientSwap ClientSwap;
     }
-    public enum UpdateOutcome { Nothing, Swapped, Held, NeedsConfirmation, Refused, Failed, NewerOffered }
+    public enum UpdateOutcome { Nothing, Swapped, Held, NeedsConfirmation, Refused, Failed, NewerOffered, NeedsClientUpgrade }
     public sealed class UpdateResult
     {
         public UpdateOutcome Outcome; public string Version, Message; public Verdict Verdict;
@@ -419,6 +429,12 @@ namespace SoloStone
         public const int FirstStartSeconds=120, RetryStartSeconds=300;
         // The plugin confirms only after its card check, and that can outlast a slow first start. While it reports a hold it is alive and working, so it gets this long, past its own limit.
         public const int ChecksWaitSeconds=330;
+        // #197: while the client is alive and its log still advances (a first boot doing BepInEx extraction or
+        // an antivirus scan), the marker wait extends to this bound instead of killing a slow healthy start.
+        public const int SlowStartSeconds=600;
+        // The extension lasts only this long past the log's last change: a log that writes even once a second
+        // keeps the wait alive, and one that stopped ends it promptly instead of holding the full cap.
+        public const int SlowQuietSeconds=3;
         // Health means the mod loaded: the plugin's marker. Its save picker can wait for a person, so a bound save is not part of it.
         // 40 and 42: the mod itself failed. A timeout, a startup error (50) or any other crash may be this machine: restore, wait a day, try once more.
         // Exit 0 means the player closed it. 41, 46, 47 and 48 are the plugin refusing this launch, and 49 a full disk or bad save, which say nothing about the release.
@@ -450,6 +466,7 @@ namespace SoloStone
         public const long MaxUnpacked=2L*1024*1024*1024; public const int MaxEntries=5000;
         readonly string root; readonly IUpdateHost host; readonly Action<string> progress;
         public Action<string> Fault; // Crash-point hook for tests. Never set in production.
+        internal long? FreeClientBytes { get; set; } // Tests only.
         public Func<string,string,bool> SameVolume=(a,b)=>Safety.Same(Path.GetPathRoot(a),Path.GetPathRoot(b));
         public UpdateEngine(string root,IUpdateHost host,Action<string> progress=null) { this.root=Safety.Canonical(root); this.host=host; this.progress=progress??(_=>{}); }
         string App => Path.Combine(root,"app");
@@ -576,7 +593,7 @@ namespace SoloStone
         // A release waiting for its first start is no obstacle: FinishSwap restores the last good version first, so that stays the rollback target.
         bool NoSwapInProgress => !JournalActive || Journal?.Phase==SwapJournal.Swapped;
         // Runs in the current launcher. It decides, then hands the swap to the new launcher, because a running exe cannot be replaced.
-        public UpdateResult Apply(LatestRelease latest,bool acceptWarning,CancellationToken cancel=default(CancellationToken),Action committing=null) {
+        public UpdateResult Apply(LatestRelease latest,bool acceptWarning,CancellationToken cancel=default(CancellationToken),Action committing=null,string source=null) {
             cancel.ThrowIfCancellationRequested();
             if(!NoSwapInProgress) return new UpdateResult { Outcome=UpdateOutcome.Refused, Version=latest.Version, Message="Another update is still finishing. Start SoloStone again." };
             string staged=StagedApp(latest.Version);
@@ -588,11 +605,23 @@ namespace SoloStone
             catch(Exception e) when(e is IOException || e is UnauthorizedAccessException || e is InvalidOperationException || e is System.ComponentModel.Win32Exception) { verdict=null; }
             cancel.ThrowIfCancellationRequested();
             if(verdict==null) return new UpdateResult { Outcome=UpdateOutcome.Failed, Version=latest.Version, Message="The new version's client check could not run, so the update waits. SoloStone will try again next time." };
-            if(verdict.Kind==VerdictKind.Block) {
+            if(verdict.Kind==VerdictKind.Block && verdict.ClientMismatch && !verdict.RetryRunning) {
+                string busy=IdleProblem();
+                if(busy!=null) return new UpdateResult { Outcome=UpdateOutcome.Refused, Version=latest.Version, Verdict=verdict, Message=busy };
+                if(source==null)
+                    return new UpdateResult { Outcome=UpdateOutcome.NeedsClientUpgrade, Version=latest.Version, Verdict=verdict,
+                        Message="SoloStone "+latest.Version+" needs an updated Hearthstone copy. Update Hearthstone in Battle.net, quit Battle.net, then check its folder." };
+                var plan=PlanClientUpgrade(latest.Version,source);
+                if(!plan.Ready || (plan.NeedsWarningConfirmation && !acceptWarning))
+                    return new UpdateResult { Outcome=UpdateOutcome.Refused, Version=latest.Version, Verdict=plan.SourceVerdict, Message=plan.Problem??plan.SourceVerdict.Message };
+                source=plan.Source;
+            } else if(verdict.Kind==VerdictKind.Block) {
                 string reason=verdict.Message;
                 Hold(latest.Version,reason); FsOps.DeleteTree(Path.Combine(Updates,latest.Version));
                 return new UpdateResult { Outcome=UpdateOutcome.Held, Version=latest.Version, Verdict=verdict, Message="SoloStone "+latest.Version+" was held back: "+reason+" Your current version keeps working." };
             }
+            else if(source!=null)
+                return new UpdateResult { Outcome=UpdateOutcome.Refused, Version=latest.Version, Verdict=verdict, Message="This update no longer requires a new copy. Choose Update now again." };
             if(verdict.Kind==VerdictKind.Warning && !acceptWarning)
                 return new UpdateResult { Outcome=UpdateOutcome.NeedsConfirmation, Version=latest.Version, Verdict=verdict, Message=verdict.Message };
             string idle=IdleProblem();
@@ -601,13 +630,19 @@ namespace SoloStone
             cancel.ThrowIfCancellationRequested();
             Say("Installing SoloStone "+latest.Version+"…");
             ClearNote(); // From here on only this attempt's result may speak.
-            host.HandOffSwap(staged,latest.Version);
+            host.HandOffSwap(staged,latest.Version,source,acceptWarning);
             return new UpdateResult { Outcome=UpdateOutcome.Swapped, Version=latest.Version, Verdict=verdict, Message="Installing SoloStone "+latest.Version+". The launcher opens again when it finishes." };
+        }
+        public ClientUpgradePlan PlanClientUpgrade(string version,string source) {
+            if(!SemVer.Valid(version) || !Directory.Exists(StagedApp(version)))
+                return new ClientUpgradePlan { Source=source, Problem="The update is no longer staged. Choose Update now again." };
+            return ClientUpgrade.Plan(root,source,folder=>host.CheckStaged(StagedApp(version),root,folder),
+                host.RegisteredFolders(),host.SaveRoot,new[]{IdleProblem()},true,FreeClientBytes);
         }
         // Runs in the staged launcher once the old one has exited, so nothing here touches a running image.
         // Order: everything else first, then the record, then the atomic exe replace. Until that replace the old launcher is in place and undoes;
         // from then on the new one is in place and finishes. At no step is the shortcut's target missing.
-        public UpdateResult FinishSwap(string version) {
+        public UpdateResult FinishSwap(string version,string source=null,bool acceptWarning=false) {
             Func<UpdateOutcome,string,UpdateResult> stop=(outcome,message)=>{ Note(version,message); return new UpdateResult { Outcome=outcome, Version=version, Message=message }; };
             if(!SemVer.Valid(version)) return new UpdateResult { Outcome=UpdateOutcome.Failed, Message="The update's version is not valid." };
             string staged=StagedApp(version);
@@ -618,15 +653,58 @@ namespace SoloStone
             if(idle!=null) return stop(UpdateOutcome.Refused,idle);
             SwapJournal journal=null;
             try {
+                if(source!=null) {
+                    var current=host.CheckStaged(staged,root);
+                    if(current.Kind!=VerdictKind.Block || !current.ClientMismatch || current.RetryRunning)
+                        return stop(UpdateOutcome.Refused,"The current copy no longer qualifies for this combined update. "+current.Message);
+                }
                 if(JournalActive) {
-                    var pending=LoadJournal(); pending.HoldReason=null; pending.HoldRetryAfter=null;
-                    // This launcher stays the helper if a kill interrupts the restore. The pending release's own staged files are long gone.
-                    pending.Helper=staged; pending.HelperSha=Hashes.FileHash(Path.Combine(staged,"SoloStone.exe"));
-                    Undo(pending); Point("pending:restored");
+                    var pending=LoadJournal();
+                    if(source!=null || pending.ClientSwap!=null || CannotDowngrade(pending,out _)) {
+                        // Keep the installed pair when the update depends on its client. Also keep it if the earlier
+                        // release cannot safely read current saves or the saves could not be checked.
+                        string keep=Path.Combine(Releases,pending.From);
+                        pending.Health=source!=null || pending.ClientSwap!=null?"kept-client-pair":"kept-incompatible-rollback"; pending.HoldReason=null; pending.HoldRetryAfter=null;
+                        if(Directory.Exists(keep)) Atomic.Save(Path.Combine(keep,"rollback.json"),pending);
+                        File.Delete(JournalPath);
+                    } else {
+                        pending.HoldReason=null; pending.HoldRetryAfter=null;
+                        // This launcher stays the helper if a kill interrupts the restore. The pending release's own staged files are long gone.
+                        pending.Helper=staged; pending.HelperSha=Hashes.FileHash(Path.Combine(staged,"SoloStone.exe"));
+                        Undo(pending); Point("pending:restored");
+                    }
                 }
                 var record=InstallRecord.Load(root);
                 // Plan refuses first, so an update that cannot apply never spends one of the three kept backups.
-                journal=Plan(record,new LatestRelease { Version=version, SaveSchema=info.SaveSchema },staged);
+                InstallRecord client=null;
+                if(source!=null) {
+                    ClientFacts facts=null;
+                    var plan=ClientUpgrade.Plan(root,source,folder=>{
+                        facts=ClientFacts.Read(folder);
+                        return host.CheckStaged(staged,root,folder);
+                    },host.RegisteredFolders(),host.SaveRoot,new[]{IdleProblem()},true,FreeClientBytes);
+                    if(!plan.Ready || (plan.NeedsWarningConfirmation && !acceptWarning))
+                        return stop(UpdateOutcome.Refused,plan.Problem??plan.SourceVerdict.Message);
+                    ClientUpgrade.VerifyCopy(record.Client,record);
+                    if(Directory.Exists(ClientUpgrade.PriorBackup(record)))
+                        throw new InvalidOperationException("A previous client backup is still being cleared. Start SoloStone again.");
+                    client=ClientUpgrade.PrepareCoupled(record,plan.Source,staged,version,facts,progress);
+                    try {
+                        ClientUpgrade.VerifyCopy(record.Stage,client);
+                        var prepared=host.CheckStaged(staged,root,record.Stage,prepared:true);
+                        if(prepared.Kind==VerdictKind.Block || prepared.Provisional || (prepared.Kind==VerdictKind.Warning && !acceptWarning))
+                            throw new InvalidOperationException("The prepared copy did not pass the staged release's binding check. "+prepared.Message);
+                    } catch {
+                        ClientUpgrade.DeleteOwnedCopy(record.Stage,record.InstallId);
+                        throw;
+                    }
+                    idle=IdleProblem();
+                    if(idle!=null) {
+                        ClientUpgrade.DeleteOwnedCopy(record.Stage,record.InstallId);
+                        return stop(UpdateOutcome.Refused,idle);
+                    }
+                }
+                journal=Plan(record,new LatestRelease { Version=version, SaveSchema=info.SaveSchema },staged,client);
                 BackUpOnce(version,record,staged);
                 Point("backup:done");
                 Say("Installing SoloStone "+version+"…");
@@ -635,6 +713,7 @@ namespace SoloStone
                     journal.Started=i; Save(journal); Point("start:"+i);
                     Forward(journal.Moves[i]);
                 }
+                if(journal.ClientSwap!=null) MoveClientForward(journal);
                 VerifyForward(journal);
                 journal.Phase=SwapJournal.Moved; Save(journal); Point("phase:"+journal.Phase);
                 Atomic.Save(RecordPath,journal.After); Point("record:saved");
@@ -645,6 +724,8 @@ namespace SoloStone
                 LogFailure("The swap to "+version+" failed",journal,e);
                 int failures=CountFailure(version,journal?.From);
                 if(journal==null) return stop(UpdateOutcome.Failed,"The update did not install, so the previous version stayed in place. "+FriendlyError(e)+WaitWords(failures));
+                if(journal.ClientSwap!=null && Committed(journal))
+                    return stop(UpdateOutcome.Failed,"The new release and client are installed. Start SoloStone again to finish the update.");
                 Undo(journal);
                 return stop(UpdateOutcome.Failed,"The update could not be installed, so the previous version stayed in place. "+FriendlyError(e)+WaitWords(failures));
             }
@@ -672,7 +753,7 @@ namespace SoloStone
             return Saves.Scan(host.SaveRoot).Problem;
         }
         static string ClientConfig(InstallRecord record) => Path.Combine(record.Client,"BepInEx","config");
-        SwapJournal Plan(InstallRecord record,LatestRelease latest,string staged) {
+        SwapJournal Plan(InstallRecord record,LatestRelease latest,string staged,InstallRecord client=null) {
             if(!SemVer.Valid(record.ReleaseVersion)) throw new InvalidOperationException("The installed version is unknown. "+InstallRecord.StartOver);
             if(!SemVer.Newer(latest.Version,record.ReleaseVersion)) throw new InvalidOperationException("SoloStone never installs a version that is not newer.");
             record.Payload.Verify(record.Client);
@@ -691,7 +772,7 @@ namespace SoloStone
             // First of all: from here on a copy of the previous launcher exists, whatever happens to the file in place.
             if(keepExe==null) throw new InvalidOperationException("The launcher file is missing. "+InstallRecord.StartOver);
             moves.Insert(0,keepExe);
-            foreach(var row in record.Payload.Files.OrderBy(r=>r.Key,StringComparer.Ordinal))
+            if(client==null) foreach(var row in record.Payload.Files.OrderBy(r=>r.Key,StringComparer.Ordinal))
                 moves.Add(new SwapMove { Op="move", Src=Safety.Child(record.Client,row.Key), Dst=Safety.Child(Path.Combine(oldRelease,"client"),row.Key), Sha=row.Value.ToUpperInvariant() });
             string stagedPrefix=staged+Path.DirectorySeparatorChar;
             foreach(string file in Safety.Tree(staged).OrderBy(p=>p,StringComparer.Ordinal)) {
@@ -700,72 +781,135 @@ namespace SoloStone
                 // Copies, because the launcher doing this runs from the staged folder.
                 moves.Add(new SwapMove { Op="copy", Src=file, Dst=Safety.Child(App,relative), Sha=Hashes.FileHash(file) });
             }
-            foreach(var row in payload.Files.OrderBy(r=>r.Key,StringComparer.Ordinal)) {
+            if(client==null) foreach(var row in payload.Files.OrderBy(r=>r.Key,StringComparer.Ordinal)) {
                 string target=Safety.Child(record.Client,row.Key);
                 if(File.Exists(target) && !record.Payload.Files.Keys.Any(k=>Safety.Same(k,row.Key))) throw new InvalidOperationException("The update would overwrite a file it does not own ("+row.Key+"). Nothing was changed.");
                 moves.Add(new SwapMove { Op="copy", Src=Safety.Child(App,"payload/"+row.Key), Dst=target, Sha=row.Value.ToUpperInvariant() });
             }
-            var after=JsonBytes.Parse<InstallRecord>(JsonBytes.ToBytes(record));
+            var after=client??JsonBytes.Parse<InstallRecord>(JsonBytes.ToBytes(record));
             after.Payload=payload; after.ReleaseVersion=latest.Version;
             return new SwapJournal { Schema=1, Id=Guid.NewGuid().ToString("N"), From=record.ReleaseVersion, To=latest.Version, FromSaveSchema=ReleaseInfo.TryRead(App)?.SaveSchema??0,
                 ToSaveSchema=latest.SaveSchema, Phase=SwapJournal.Planned, Started=-1, Moves=moves, Before=record, After=after,
+                ClientSwap=client==null?null:new ClientSwap { HadBackup=Directory.Exists(record.Backup) },
                 ExeOld=keepExe.Sha, ExeNew=Hashes.FileHash(Path.Combine(staged,"SoloStone.exe")) };
         }
         void Save(SwapJournal journal) => Atomic.Save(JournalPath,journal);
         // One file, idempotent from any crash state of this same move. Plan proved dst was absent, so a wrong dst is our own partial write.
         void MoveFile(string from,string to,string sha,string label) {
             string temp=to+".solostone-tmp", reverseTemp=from+".solostone-tmp";
-            Atomic.Delete(temp);
-            Atomic.Delete(reverseTemp); // A crash may have left it going the other way.
+            // Writable: a crash after the cross-volume copy can leave either temp read-only (File.Copy carries the
+            // source's attributes, and client.config is read-only on some machines, #186), and Windows refuses to
+            // delete a read-only file, which would stop the undo of an update that never happened.
+            Atomic.DeleteWritable(temp);
+            Atomic.DeleteWritable(reverseTemp); // A crash may have left it going the other way.
             bool hasFrom=File.Exists(from), hasTo=File.Exists(to);
             if(hasTo && Safety.Same(Hashes.FileHash(to),sha)) {
-                if(hasFrom) { Point(label+":drop"); Atomic.Transient(()=>File.Delete(from)); Point(label+":dropped"); }
+                if(hasFrom) { Point(label+":drop"); Atomic.DeleteWritable(from); Point(label+":dropped"); }
                 return;
             }
             if(!hasFrom || !Safety.Same(Hashes.FileHash(from),sha)) throw new InvalidOperationException("An update file is missing or changed ("+Path.GetFileName(from)+"). "+InstallRecord.StartOver);
-            if(hasTo) { Point(label+":clear"); Atomic.Transient(()=>File.Delete(to)); }
+            if(hasTo) { Point(label+":clear"); Atomic.DeleteWritable(to); }
             Directory.CreateDirectory(Path.GetDirectoryName(to));
             if(SameVolume(from,to)) { Point(label+":rename"); Atomic.Transient(()=>File.Move(from,to)); Point(label+":renamed"); return; }
             Point(label+":copy"); CopyFresh(from,temp); Point(label+":copied");
-            if(!Safety.Same(Hashes.FileHash(temp),sha)) { Atomic.Delete(temp); throw new InvalidOperationException("An update file changed while it was copied."); }
-            Atomic.Transient(()=>File.Move(temp,to)); Point(label+":placed"); Atomic.Transient(()=>File.Delete(from)); Point(label+":dropped");
+            if(!Safety.Same(Hashes.FileHash(temp),sha)) { Atomic.DeleteWritable(temp); throw new InvalidOperationException("An update file changed while it was copied."); }
+            Atomic.Transient(()=>File.Move(temp,to)); Point(label+":placed"); Atomic.DeleteWritable(from); Point(label+":dropped");
         }
-        static void CopyFresh(string from,string to) => Atomic.Transient(()=>{ if(File.Exists(to)) File.Delete(to); File.Copy(from,to,false); });
+        // DeleteWritable, not an inline clear+delete: a read-only leftover (client.config, #186) must not stop the retry.
+        static void CopyFresh(string from,string to) => Atomic.Transient(()=>{ Atomic.DeleteWritable(to); File.Copy(from,to,false); });
         void Forward(SwapMove move) {
             if(move.Op=="move") { MoveFile(move.Src,move.Dst,move.Sha,"move:"+Path.GetFileName(move.Dst)); return; }
             string temp=move.Dst+".solostone-tmp";
-            Atomic.Delete(temp);
+            Atomic.DeleteWritable(temp);
             if(File.Exists(move.Dst) && Safety.Same(Hashes.FileHash(move.Dst),move.Sha)) return;
-            Atomic.Delete(move.Dst);
+            Atomic.DeleteWritable(move.Dst);
             Directory.CreateDirectory(Path.GetDirectoryName(move.Dst));
             Point("copy:"+Path.GetFileName(move.Dst)); CopyFresh(move.Src,temp); Point("copied:"+Path.GetFileName(move.Dst));
-            if(!Safety.Same(Hashes.FileHash(temp),move.Sha)) { Atomic.Delete(temp); throw new InvalidOperationException("An update file changed while it was copied."); }
+            if(!Safety.Same(Hashes.FileHash(temp),move.Sha)) { Atomic.DeleteWritable(temp); throw new InvalidOperationException("An update file changed while it was copied."); }
             Atomic.Transient(()=>File.Move(temp,move.Dst)); Point("placed:"+Path.GetFileName(move.Dst));
         }
         void Backward(SwapMove move) {
             if(move.Op=="move") { MoveFile(move.Dst,move.Src,move.Sha,"undo:"+Path.GetFileName(move.Src)); return; }
             if(move.Op=="keep") return; // The previous launcher: Undo replaces the exe from this copy last.
             string temp=move.Dst+".solostone-tmp";
-            Atomic.Delete(temp);
-            if(File.Exists(move.Dst)) { Point("undo-copy:"+Path.GetFileName(move.Dst)); Atomic.Transient(()=>File.Delete(move.Dst)); Point("undo-copied:"+Path.GetFileName(move.Dst)); }
+            Atomic.DeleteWritable(temp);
+            if(File.Exists(move.Dst)) { Point("undo-copy:"+Path.GetFileName(move.Dst)); Atomic.DeleteWritable(move.Dst); Point("undo-copied:"+Path.GetFileName(move.Dst)); }
         }
         void VerifyForward(SwapJournal journal) {
             foreach(var move in journal.Moves)
                 if(!File.Exists(move.Dst) || !Safety.Same(Hashes.FileHash(move.Dst),move.Sha)) throw new InvalidOperationException("The new files failed their hash check.");
-            journal.After.Payload.Verify(journal.After.Client);
+            if(journal.ClientSwap!=null) ClientUpgrade.VerifyCopy(journal.After.Client,journal.After);
+            else journal.After.Payload.Verify(journal.After.Client);
         }
         // One atomic step. Never run by a process whose image is this file: Windows will not replace a running exe.
         void ReplaceExe(string source,string sha) {
             string temp=AppExe+".solostone-new";
-            Atomic.Delete(temp);
+            Atomic.DeleteWritable(temp);
             if(File.Exists(AppExe) && Safety.Same(Hashes.FileHash(AppExe),sha)) return;
             Point("exe:copy"); CopyFresh(source,temp); Point("exe:copied");
-            if(!Safety.Same(Hashes.FileHash(temp),sha)) { Atomic.Delete(temp); throw new InvalidOperationException("The launcher file failed its hash check."); }
+            if(!Safety.Same(Hashes.FileHash(temp),sha)) { Atomic.DeleteWritable(temp); throw new InvalidOperationException("The launcher file failed its hash check."); }
             Point("exe:replace");
             Atomic.Publish(temp,AppExe); // Antivirus may still hold a file just written, or a process that just exited: Publish waits a moment for both.
             Point("exe:replaced");
         }
+        // The whole client stays on its own volume. A directory move either happened or it didn't.
+        (string From,string To) ClientMove(SwapJournal journal,int index) {
+            var record=journal.Before;
+            if(index==0) return (record.Backup,ClientUpgrade.PriorBackup(record));
+            if(index==1) return (record.Client,record.Backup);
+            return (record.Stage,record.Client);
+        }
+        void CheckClientSwap(SwapJournal journal,string finishingDelete=null) {
+            var current=InstallRecord.ReadRecord(root,"install.json");
+            var before=journal.Before;
+            if(current.InstallId!=before.InstallId || !Safety.Same(current.Client,before.Client))
+                throw new InvalidOperationException("The update journal names another client copy. No files were removed.");
+            ClientUpgrade.CheckCoupledPaths(before,journal.After.Source,host.RegisteredFolders(),host.SaveRoot,finishingDelete);
+        }
+        void MoveClient(string from,string to,string installId) {
+            Safety.NoLinks(from); Safety.NoLinks(to);
+            if(!Directory.Exists(from) && !File.Exists(from) && Directory.Exists(to) && InstallRecord.OwnsCopy(to,installId)) return;
+            if(!Directory.Exists(from) || !InstallRecord.OwnsCopy(from,installId) || Directory.Exists(to) || File.Exists(to))
+                throw new InvalidOperationException("The client paths changed during the update. Close SoloStone and start it again.");
+            Atomic.Transient(()=>Directory.Move(from,to));
+        }
+        void MoveClientForward(SwapJournal journal) {
+            CheckClientSwap(journal);
+            for(int i=journal.ClientSwap.HadBackup?0:1;i<=2;i++) {
+                journal.ClientSwap.Started=i; Save(journal); Point("client:start:"+i);
+                var move=ClientMove(journal,i);
+                MoveClient(move.From,move.To,journal.Before.InstallId); Point("client:moved:"+i);
+            }
+        }
+        void UndoClient(SwapJournal journal) {
+            string stage=journal.Before.Stage;
+            int first=journal.ClientSwap.HadBackup?0:1;
+            CheckClientSwap(journal,journal.ClientSwap.Started<first?stage:null);
+            if(journal.ClientSwap.Started>=1 && Directory.Exists(journal.Before.Backup))
+                ClientUpgrade.VerifyCopy(journal.Before.Backup,journal.Before);
+            for(int i=journal.ClientSwap.Started;i>=first;i--) {
+                var move=ClientMove(journal,i);
+                // After commit the older backup has been retired. The copy this update replaced is still kept.
+                if(i!=0 || Directory.Exists(move.To)) MoveClient(move.To,move.From,journal.Before.InstallId);
+                journal.ClientSwap.Started=i-1; Save(journal); Point("client:undone:"+i);
+            }
+            DeleteClientScratch(stage,journal.Before.InstallId);
+        }
+        // A kill after deleting the marker can leave an empty owned scratch directory.
+        void DeleteClientScratch(string path,string installId) {
+            if(Directory.Exists(path) && !Directory.EnumerateFileSystemEntries(path).Any()) Directory.Delete(path);
+            else ClientUpgrade.DeleteOwnedCopy(path,installId);
+        }
         void FinishForward(SwapJournal journal) {
+            if(journal.ClientSwap!=null) {
+                string prior=ClientUpgrade.PriorBackup(journal.Before);
+                CheckClientSwap(journal,prior);
+                Point("client:retire-prior");
+                DeleteClientScratch(prior,journal.Before.InstallId);
+                Point("client:retired-prior");
+                Atomic.Delete(ClientUpgrade.BackupRecordPath(root));
+                Point("client:retired-prior-record");
+            }
             string keep=Path.Combine(Releases,journal.From);
             if(Directory.Exists(Releases)) foreach(string old in Directory.GetDirectories(Releases)) if(!Safety.Same(old,keep)) FsOps.DeleteTree(old);
             Point("cleanup:releases");
@@ -780,6 +924,7 @@ namespace SoloStone
         // this to a helper again; after it the old one is in place, and only tidying is left, which needs no helper.
         void Undo(SwapJournal journal) {
             if(journal.Phase!=SwapJournal.Undoing) { journal.Phase=SwapJournal.Undoing; Save(journal); Point("phase:"+journal.Phase); }
+            if(journal.ClientSwap!=null) UndoClient(journal);
             // Walk back from the last move begun. Saving the index each time keeps a re-run from touching a restored file.
             for(int i=journal.Started;i>=0;i--) {
                 Backward(journal.Moves[i]);
@@ -794,7 +939,7 @@ namespace SoloStone
                 ReplaceExe(keep.Dst,journal.ExeOld);
             }
             string temp=AppExe+".solostone-new";
-            Atomic.Delete(temp);
+            Atomic.DeleteWritable(temp);
             Point("undo:exe");
             // Whichever process runs this may be in one of these folders, and Windows will not delete a running exe. Stage and Resume clear leftovers.
             // A version that may be tried again keeps its verified zip, so a retry downloads nothing. Stage unpacks it again, because the helper can't delete all of the folder it runs from.
@@ -842,6 +987,10 @@ namespace SoloStone
         bool ValidJournal(SwapJournal journal) {
             if(journal==null || journal.Schema!=1 || journal.Moves==null || journal.Before==null || journal.After==null || !SemVer.Valid(journal.From) || !SemVer.Valid(journal.To)
                 || string.IsNullOrEmpty(journal.Before.ClientPath) || journal.Started>=journal.Moves.Count) return false;
+            if(journal.ClientSwap!=null && (journal.ClientSwap.Started < -1 || journal.ClientSwap.Started > 2
+                || !Safety.Same(journal.Before.Root,root) || !Safety.Same(journal.After.Root,root)
+                || !Safety.Same(journal.Before.Client,journal.After.Client) || journal.Before.InstallId!=journal.After.InstallId
+                || journal.Before.ReleaseVersion!=journal.From || journal.After.ReleaseVersion!=journal.To)) return false;
             Func<string,bool> owned=path=>!string.IsNullOrEmpty(path) && new[]{App,Releases,Updates,journal.Before.ClientPath}.Any(folder=>Safety.Within(Path.GetFullPath(path),folder));
             return (string.IsNullOrEmpty(journal.Helper) || Safety.Within(Path.GetFullPath(journal.Helper),Updates)) && journal.Moves.All(move=>owned(move.Src) && owned(move.Dst));
         }
@@ -886,10 +1035,10 @@ namespace SoloStone
         }
         // The helper's whole job. A swap or restore still open would hand off again from the launcher it reopened, and again, so a failure here
         // does not reopen it. The caller's window shows the message; the note and log keep it.
-        public void RunHelper(string command,string version) {
+        public void RunHelper(string command,string version,string source=null,bool acceptWarning=false) {
             try {
                 if(command=="finish-undo") FinishUndo();
-                else Say(FinishSwap(version).Message);
+                else Say(FinishSwap(version,source,acceptWarning).Message);
             }
             catch(Exception e) when(e is InvalidOperationException || e is IOException || e is UnauthorizedAccessException) {
                 LogFailure("The helper's "+command+" failed",Journal,e);
@@ -898,7 +1047,12 @@ namespace SoloStone
                 throw new InvalidOperationException(message,e);
             }
         }
-        public void RequireReadableJournal() { if(File.Exists(JournalPath)) LoadJournal(); }
+        public void RequireReadableJournal() {
+            if(!File.Exists(JournalPath)) return;
+            var journal=LoadJournal();
+            if(journal.ClientSwap!=null && journal.Phase!=SwapJournal.Swapped)
+                throw new InvalidOperationException("The update is still finishing. Start SoloStone again.");
+        }
         // ---- Health ----
         public int MarkerSeconds() { var open=File.Exists(JournalPath)?Journal:null; return open!=null && open.Phase==SwapJournal.Swapped && open.Retries>=1?Health.RetryStartSeconds:Health.FirstStartSeconds; }
         public HealthResult ReportHealth(HealthOutcome outcome,string reason) {
@@ -914,7 +1068,22 @@ namespace SoloStone
                 ClearNote();
                 return none;
             }
+            if(journal.ClientSwap!=null) {
+                try { CheckClientSwap(journal); ClientUpgrade.VerifyCopy(journal.Before.Backup,journal.Before); }
+                catch(Exception e) when(e is IOException || e is UnauthorizedAccessException || e is InvalidOperationException) {
+                    throw new InvalidOperationException("The previous client copy is missing or damaged. SoloStone kept the current release and client together.",e);
+                }
+            }
             string why=reason??"The game did not start with this version.";
+            if(CannotDowngrade(journal,out var scan)) {
+                string note=scan.Unreadable!=null
+                    ? "SoloStone "+journal.To+" failed its first start ("+why+"), and "+journal.From+" was not restored because a save could not be checked: "+scan.Unreadable
+                    : scan.Pending!=null
+                    ? "SoloStone "+journal.To+" failed its first start ("+why+"), and "+journal.From+" was not restored because a save could not be checked: "+scan.Pending
+                    : "SoloStone "+journal.To+" failed its first start ("+why+"), but "+journal.From+" cannot read your current saves, so "+journal.To+" was kept. Use Rollback in the launcher if you want to restore a pre-update backup.";
+                Note(journal.To,note); Say(note);
+                return new HealthResult { Restored=false, Message=note };
+            }
             journal.HoldReason=why;
             // A slow or unlucky machine gets one more try a day later. Without the wait the restart would apply the same version straight away, for ever.
             journal.HoldRetryAfter=null;
@@ -924,17 +1093,33 @@ namespace SoloStone
             BeginUndo(journal);
             return new HealthResult { Restored=true, Message="SoloStone "+journal.To+" failed its first start, so "+journal.From+" is restored." };
         }
+        bool CannotDowngrade(SwapJournal journal,out SaveScan scan) {
+            scan=Saves.Scan(host.SaveRoot);
+            return scan.Unreadable!=null || scan.Pending!=null || journal.FromSaveSchema<scan.MaxVersion;
+        }
         // ---- Rollback ----
+        static bool MatchesInstalledPair(InstallRecord current,InstallRecord after)
+            => current.InstallId==after.InstallId && Safety.Same(current.Client,after.Client)
+                && current.ReleaseVersion==after.ReleaseVersion && current.ClientVersion==after.ClientVersion
+                && Hashes.SameSet(current.Files,after.Files) && Hashes.SameSet(current.IdentityFiles,after.IdentityFiles)
+                && Hashes.SameSet(current.Payload?.Files,after.Payload?.Files);
+
         SwapJournal PreviousRelease() {
             if(File.Exists(JournalPath)) { var active=LoadJournal(); return active.Phase==SwapJournal.Swapped?active:null; }
-            if(!Directory.Exists(Releases)) return null;
+            if(!Directory.Exists(Releases) || ClientUpgrade.BackupInfo(root)?.CanRestore==true) return null;
+            var current=InstallRecord.Load(root);
             foreach(string folder in Directory.GetDirectories(Releases)) {
                 var journal=Atomic.TryRead<SwapJournal>(Path.Combine(folder,"rollback.json"));
-                if(ValidJournal(journal)) return journal;
+                if(!ValidJournal(journal) || !MatchesInstalledPair(current,journal.After)) continue;
+                if(journal.ClientSwap!=null && !InstallRecord.OwnsCopy(current.Backup,current.InstallId)) continue;
+                return journal;
             }
             return null;
         }
-        public string PreviousVersion() { try { return PreviousRelease()?.From; } catch(InvalidOperationException) { return null; } }
+        public string PreviousVersion() {
+            try { return PreviousRelease()?.From; }
+            catch(Exception e) when(e is IOException || e is UnauthorizedAccessException || e is InvalidOperationException) { return null; }
+        }
         public RollbackResult Rollback() {
             var journal=PreviousRelease();
             if(journal==null) return new RollbackResult { Outcome=RollbackOutcome.NoPrevious, Message="There is no previous version to roll back to." };
@@ -952,6 +1137,11 @@ namespace SoloStone
             foreach(var move in journal.Moves) {
                 bool intact=File.Exists(move.Dst) && Safety.Same(Hashes.FileHash(move.Dst),move.Sha);
                 if(!intact) return new RollbackResult { Outcome=RollbackOutcome.NoPrevious, Message="The current files changed since the update, so a rollback is not safe. "+InstallRecord.StartOver };
+            }
+            if(journal.ClientSwap!=null) {
+                CheckClientSwap(journal);
+                ClientUpgrade.VerifyCopy(journal.Before.Backup,journal.Before);
+                ClientUpgrade.VerifyCopy(journal.After.Client,journal.After);
             }
             journal.HoldReason="You rolled back from this version."; journal.HoldRetryAfter=null;
             BeginUndo(journal);

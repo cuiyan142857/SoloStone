@@ -22,8 +22,7 @@ namespace SabberStoneCore.CardSets.Client.Sets
             card.Power = new Power { Trigger = new Trigger(TriggerType.TURN_END) {
                 SingleTask = new CustomTask((g, c, s, t, stack) => {
                     var ctx = new EffectContext(g, c.Id, s.Id, stack: stack);
-                    var casts = ctx.History.Casts(ctx.History.ThisTurn).Where(f => f.ControllerId == c.Id
-                        && f.CasterKind == HistoryCastKind.Player && f.Outcome == HistoryCastOutcome.Completed && f.SpellSchool == 5).ToArray();
+                    var casts = ctx.History.PlayerCastsThisTurn(c.Id).Where(f => f.SpellSchool == 5).ToArray();
                     if (casts.Length == 0) return;
                     g.OnRandomHappened(true);
                     var spell = (Spell)Entity.FromCard(c, casts[g.Random.Next(casts.Length)].Definition.Materialize());

@@ -16,6 +16,9 @@ namespace SabberStoneCore.Auras
 		private IPlayable _target;
 		private Enchantment _currentInstance;
 
+        internal bool HasRealizedSelfBonus => Type == AuraType.SELF && _enraged;
+        internal bool OwnsAttachment(Enchantment attachment) => _currentInstance == attachment;
+
 		public EnrageEffect(AuraType type, params IEffect[] effects) : base(type, effects)
 		{
 		}

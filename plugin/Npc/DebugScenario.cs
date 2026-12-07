@@ -36,8 +36,8 @@ using EngineEntity = SabberStoneCore.Model.Entities.Entity;
 //   npcSummonStats=CARDID,ATK,HEALTH   (for the rest of this match every minion with that card id the NPC side summons gets those
 //       base stats, Attack 0..9999 and Health 1..9999: a game-local AfterSummon handler, never a card definition. Capture-only.)
 //   humanHandMods=CARDID,COST,ATK,HEALTH,PREMIUM,...   (groups of five; '-' = unchanged, spells use -,- for attack and health.
-//       Applies to the first card with that id placed by humanHand: Cost 0..99, Attack 0..9999, Health 1..9999, PREMIUM -, golden,
-//       diamond or signature. Capture-only; every id must be in humanHand.)
+//       npcHandMods uses the same syntax for npcHand. Applies to the first card with that id placed by the matching hand key:
+//       Cost 0..99, Attack 0..9999, Health 1..9999, PREMIUM -, golden, diamond or signature. Capture-only.)
 //   humanHandHealth=CARDID,...   (the first card with that id placed by humanHand costs Health instead of Mana this turn, as a Death
 //       Knight Herald Soldier's gift does: a payment override, no enchantment. Needs humanSeat=first; every id must be in humanHand.
 //       Capture-only.)
@@ -63,6 +63,13 @@ using EngineEntity = SabberStoneCore.Model.Entities.Entity;
 //   npcPet=PET_CARDID  (the NPC owns this pet form for the match, instead of the pet NpcPets gives it or none; Options > Show
 //       Opponents' Pets still decides whether it is shown. Presentation only, applied at match start.)
 //   humanCorpses=N     npcCorpses=N        (starting Corpses, 0..999; matching hero must be a Death Knight)
+//   npcHero=CARDID     (the NPC plays this hero card and its own Hero Power, e.g. a Dungeon Run boss LOOTA_BOSS_18h. Any implemented
+//       HERO card the client knows; excludes npcSkin.)
+//   npcDeck=ID,...     (the NPC's whole deck for this match, 1..40 cards in any order, shuffled as usual, e.g. a Dungeon Run boss
+//       deck. Replaces the ladder deck only: the NPC's name, skill and personality stay; no deckbuilding rules apply. npcDeckTop
+//       still adds its cards on top.)
+//   missionId=N        (the client's mission/scenario id for this match, e.g. 2663 = Dungeon Run: the client then runs that mission's
+//       own game entity (boss voice lines, music). 0 or absent: the ordinary staged match.)
 //   runId=<this launch's run id>   (REQUIRED by Read: the file is bound to one launch, like enable-test-control)
 // ENGINE_SOURCE builds only (the Deck and lane builds); other builds ignore the file. A file is honoured only while test
 // control is live and its runId is this launch's; anything else is rejected (renamed .rejected-<utc>), and any file left over
@@ -76,7 +83,7 @@ public sealed class DebugScenario
 #else
     public static string Path = @"C:\hs-native-ui-"+@"prototype\reports\debug-scenario";
 #endif
-    public const int MaxDeckTop = 10, MaxHand = 5, MaxBoard = 7, MaxMana = 10;
+    public const int MaxDeckTop = 10, MaxDeck = 40, MaxHand = 5, MaxBoard = 7, MaxMana = 10;
     // This launch's run id (set by the plugin at start); Read requires the file's runId to equal it.
     public static string RunId;
     public sealed class Outcome
@@ -88,7 +95,11 @@ public sealed class DebugScenario
     public static Outcome LastOutcome { get; private set; }
     internal static void RecordOutcome(string status, string detail, string runId) =>
         LastOutcome = new Outcome { Status = status, Detail = detail, RunId = runId };
-    private static readonly string[] Keys = { "npcDeckTop", "humanDeckTop", "humanStartOfGame", "npcStartOfGame", "humanOpeningHand", "npcOpeningHand", "npcHand", "npcPlayNext", "humanHand", "npcBoard", "humanBoard", "npcBoardStats", "humanBoardStats", "humanHeroDamage", "humanBoardDamage", "humanHeroPower", "npcSummonStats", "humanHandMods", "humanHandHealth", "humanHandHealthWing", "humanHandClear", "humanManaRaw", "npcManaRaw", "npcMana", "humanMana", "humanCorpses", "npcCorpses", "humanSkin", "npcSkin", "heroAttack", "heroPower", "heroPowerUpgrade", "attackSecret", "attackArmor", "attackWeapon", "attackLethal", "humanSeat", "overdraw", "npcPet", "runId" };
+    private static readonly string[] Keys = { "npcDeckTop", "humanDeckTop", "humanStartOfGame", "npcStartOfGame", "humanOpeningHand", "npcOpeningHand", "npcHand", "npcPlayNext", "humanHand", "npcBoard", "humanBoard", "npcBoardStats", "humanBoardStats", "humanHeroDamage", "humanBoardDamage", "humanHeroPower", "npcSummonStats", "humanHandMods", "humanHandHealth", "humanHandHealthWing", "humanHandClear", "humanManaRaw", "npcManaRaw", "npcMana", "humanMana", "humanCorpses", "npcCorpses", "humanSkin", "npcSkin", "heroAttack", "heroPower", "heroPowerUpgrade", "attackSecret", "attackArmor", "attackWeapon", "attackLethal", "humanSeat", "overdraw", "npcPet", "npcHero", "npcDeck", "missionId", "runId",
+#if !SOLOSTONE_RELEASE
+        "npcHandMods", "sandboxLaunchId",
+#endif
+    };
 
     public IReadOnlyList<string> NpcDeckTop { get; private set; } = new string[0];
     public IReadOnlyList<string> HumanDeckTop { get; private set; } = new string[0];
@@ -130,6 +141,12 @@ public sealed class DebugScenario
     public string Overdraw { get; private set; }
     public string HumanSkin { get; private set; }
     public string NpcSkin { get; private set; }
+    public string NpcHero { get; private set; }
+    public IReadOnlyList<string> NpcDeck { get; private set; } = new string[0];
+    public int MissionId { get; private set; }
+    // The boss keys as an encounter (null when none is set): a debug way to stage what a run mode stages.
+    public EncounterSpec Encounter => NpcHero == null && NpcDeck.Count == 0 && MissionId == 0 ? null
+        : new EncounterSpec { NpcHero = NpcHero, NpcDeck = NpcDeck.Count > 0 ? NpcDeck : null, MissionId = MissionId };
     public string HeroAttack { get; private set; }
     public string HeroPower { get; private set; }
     public string HeroPowerUpgrade { get; private set; }
@@ -185,6 +202,9 @@ public sealed class DebugScenario
     public ManaRaw NpcManaRaw { get; private set; }
     public bool HumanHandClear { get; private set; }
     public IReadOnlyList<HandMod> HumanHandMods { get; private set; } = new HandMod[0];
+#if !SOLOSTONE_RELEASE
+    public IReadOnlyList<HandMod> NpcHandMods { get; private set; } = new HandMod[0];
+#endif
     public IReadOnlyList<string> HumanHandHealth { get; private set; } = new string[0];
     public IReadOnlyList<string> HumanHandHealthWing { get; private set; } = new string[0];
     // Filled by Apply: hand entity id -> REQUESTED premium (1..3; the host resolves it against the card) for the host to register as owned presentation (NativeMatch.entityPremiums),
@@ -218,12 +238,25 @@ public sealed class DebugScenario
     }
     // The launch the file names (not part of Canonical: a record's replay does not need it).
     public string BoundRunId { get; private set; }
+#if !SOLOSTONE_RELEASE
+    internal string SandboxLaunchId { get; private set; }
+#if ENGINE_SOURCE
+
+    internal static DebugScenario ParseSandboxStage(string text, int preservedFirstPlayer, Func<string, bool> known = null)
+    {
+        var stage = Parse(text, known, preservedFirstPlayer);
+        stage.ValidateSandboxStage();
+        return stage;
+    }
+#endif
+#endif
     // The file this scenario was read from (null for Parse); Consume retires it.
-    public string SourcePath { get; private set; }
 
     // known: extra id check, e.g. the native client's own card definitions. Throws ArgumentException on the first problem;
     // nothing is partially accepted.
-    public static DebugScenario Parse(string text, Func<string, bool> known = null)
+    public static DebugScenario Parse(string text, Func<string, bool> known = null) => Parse(text, known, null);
+
+    private static DebugScenario Parse(string text, Func<string, bool> known, int? preservedFirstPlayer)
     {
         var values = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (string row in (text ?? "").Split('\n'))
@@ -237,20 +270,35 @@ public sealed class DebugScenario
             if (values.ContainsKey(key)) throw new ArgumentException("Duplicate key: " + key);
             values.Add(key, value);
         }
-        if (values.Count == 0) throw new ArgumentException("Empty scenario.");
+#if !SOLOSTONE_RELEASE
+        string sandboxLaunchId = null;
+        if (values.TryGetValue("sandboxLaunchId", out string launchId))
+        {
+            if (!Guid.TryParseExact(launchId, "D", out Guid id)) throw new ArgumentException("Invalid sandboxLaunchId.");
+            sandboxLaunchId = id.ToString("D");
+            values.Remove("sandboxLaunchId");
+        }
+#endif
         string boundRun = null;
         if (values.TryGetValue("runId", out string run))
         {
             if (!System.Text.RegularExpressions.Regex.IsMatch(run, "^[0-9A-Fa-f-]{8,64}$")) throw new ArgumentException("runId is not a run id.");
             boundRun = run;
             values.Remove("runId");
-            if (values.Count == 0) throw new ArgumentException("Empty scenario.");
         }
+        if (values.Count == 0) throw new ArgumentException("Empty scenario.");
+        int? firstPlayer = Seat(values);
+#if !SOLOSTONE_RELEASE
+        if (preservedFirstPlayer.HasValue && firstPlayer.HasValue)
+            throw new InvalidOperationException("Launch-only scenario settings cannot be used with sandbox-stage.");
+#endif
+        bool humanFirst = (preservedFirstPlayer ?? firstPlayer) == 1;
         if (values.TryGetValue("humanHandClear", out string clear) && clear == "1" && values.ContainsKey("humanOpeningHand"))
             throw new ArgumentException("humanHandClear=1 would discard the cards humanOpeningHand places; give only one.");
         var humanHand = Cards(values, "humanHand", MaxHand, known);
-        var handHealth = HandHealth(values, "humanHandHealth", humanHand);
-        var handHealthWing = HandHealth(values, "humanHandHealthWing", humanHand);
+        var npcHand = Cards(values, "npcHand", MaxHand, known);
+        var handHealth = HandHealth(values, "humanHandHealth", humanHand, humanFirst);
+        var handHealthWing = HandHealth(values, "humanHandHealthWing", humanHand, humanFirst);
         if (handHealth.Intersect(handHealthWing).Any())
             throw new ArgumentException("humanHandHealth and humanHandHealthWing list the same card: give each card one Health cost.");
         int heroDamage = WoundNumber(values, "humanHeroDamage", MaxHeroDamage);
@@ -262,9 +310,11 @@ public sealed class DebugScenario
             if (!values.ContainsKey("humanBoard")) throw new ArgumentException("humanBoardDamage needs humanBoard (it wounds the minions that key summons).");
             boardDamage = WoundNumber(values, "humanBoardDamage", MaxBoardDamage);
         }
+        if (values.ContainsKey("npcHero") && values.ContainsKey("npcSkin")) throw new ArgumentException("npcHero and npcSkin both set the NPC hero; give only one.");
         return new DebugScenario {
+            NpcHero = HeroCard(values, "npcHero", known), NpcDeck = Cards(values, "npcDeck", MaxDeck, known), MissionId = Number(values, "missionId", 1, 999999),
             HumanHeroDamage = heroDamage, HumanBoardDamage = boardDamage, HumanHeroPower = HeroPowerCard(values, "humanHeroPower", known),
-            BoundRunId = boundRun, FirstPlayer = Seat(values),
+            BoundRunId = boundRun, FirstPlayer = firstPlayer,
             Overdraw = Choice(values, "overdraw", "human", "npc", "human-godfrey", "npc-godfrey"),
             HumanSkin = Skin(values, "humanSkin", known), NpcSkin = Skin(values, "npcSkin", known),
             HeroAttack = Choice(values, "heroAttack", "human", "npc"),
@@ -276,11 +326,16 @@ public sealed class DebugScenario
             NpcDeckTop = Cards(values, "npcDeckTop", MaxDeckTop, known), HumanDeckTop = Cards(values, "humanDeckTop", MaxDeckTop, known),
             HumanStartOfGame = Cards(values, "humanStartOfGame", 3, known), NpcStartOfGame = Cards(values, "npcStartOfGame", 3, known),
             HumanOpeningHand = Cards(values, "humanOpeningHand", 4, known), NpcOpeningHand = Cards(values, "npcOpeningHand", 4, known),
-            NpcHand = Cards(values, "npcHand", MaxHand, known), HumanHand = humanHand, NpcPlayNext = NpcPlays(values, known),
+            NpcHand = npcHand, HumanHand = humanHand, NpcPlayNext = NpcPlays(values, known),
             HumanHandMods = HandMods(values, "humanHandMods", humanHand, known),
+#if !SOLOSTONE_RELEASE
+            SandboxLaunchId = sandboxLaunchId,
+            NpcHandMods = HandMods(values, "npcHandMods", npcHand, known),
+#endif
             HumanHandHealth = handHealth, HumanHandHealthWing = handHealthWing,
             HumanHandClear = Number(values, "humanHandClear", 0, 1) == 1,
-            HumanManaRaw = ManaRawValue(values, "humanManaRaw", "humanMana"), NpcManaRaw = ManaRawValue(values, "npcManaRaw", "npcMana"),
+            HumanManaRaw = ManaRawValue(values, "humanManaRaw", "humanMana", humanFirst),
+            NpcManaRaw = ManaRawValue(values, "npcManaRaw", "npcMana", humanFirst),
             NpcBoard = Cards(values, "npcBoard", MaxBoard, known), HumanBoard = Cards(values, "humanBoard", MaxBoard, known),
             NpcBoardStats = Stats(values, "npcBoardStats", "npcBoard"), HumanBoardStats = Stats(values, "humanBoardStats", "humanBoard"),
             NpcSummonStats = SummonRule(values, "npcSummonStats", known),
@@ -332,11 +387,11 @@ public sealed class DebugScenario
 
     // CUR,MAX written straight to the player's mana tags (0..999, CUR <= MAX). Both seats need the human to play first: the NPC's
     // own turn start would refill its tags, and a human second turn would refill ours.
-    private static ManaRaw ManaRawValue(Dictionary<string, string> values, string key, string plainKey)
+    private static ManaRaw ManaRawValue(Dictionary<string, string> values, string key, string plainKey, bool humanFirst)
     {
         if (!values.TryGetValue(key, out string text)) return null;
         if (values.ContainsKey(plainKey)) throw new ArgumentException(key + " replaces " + plainKey + "; give only one.");
-        if (!values.TryGetValue("humanSeat", out string seat) || seat != "first")
+        if (!humanFirst)
             throw new ArgumentException(key + " needs humanSeat=first (a later turn start would refill the counter).");
         var parts = text.Split(',').Select(part => part.Trim()).ToArray();
         if (parts.Length != 2) throw new ArgumentException(key + " must be CUR,MAX, e.g. 32,333 (got '" + text + "').");
@@ -354,10 +409,10 @@ public sealed class DebugScenario
 
     // Card ids placed by humanHand that cost Health this turn. The override expires after the current turn, so only a human who plays
     // first can use it.
-    private static IReadOnlyList<string> HandHealth(Dictionary<string, string> values, string key, IReadOnlyList<string> hand)
+    private static IReadOnlyList<string> HandHealth(Dictionary<string, string> values, string key, IReadOnlyList<string> hand, bool humanFirst)
     {
         if (!values.TryGetValue(key, out string text)) return new string[0];
-        if (!values.TryGetValue("humanSeat", out string seat) || seat != "first")
+        if (!humanFirst)
             throw new ArgumentException(key + " needs humanSeat=first (the Health cost lasts only the current turn).");
         var ids = text.Split(',').Select(id => id.Trim()).ToArray();
         foreach (string id in ids)
@@ -368,7 +423,7 @@ public sealed class DebugScenario
         return ids;
     }
 
-    // CARDID,COST,ATK,HEALTH groups for cards placed by humanHand ('-' keeps the printed value).
+    // CARDID,COST,ATK,HEALTH,PREMIUM groups for placed cards ('-' keeps the printed value).
     private static IReadOnlyList<HandMod> HandMods(Dictionary<string, string> values, string key, IReadOnlyList<string> hand, Func<string, bool> known)
     {
         if (!values.TryGetValue(key, out string text)) return new HandMod[0];
@@ -388,7 +443,8 @@ public sealed class DebugScenario
         {
             string id = parts[i];
             if (mods.Any(m => m.CardId == id)) throw new ArgumentException(key + ": " + id + " is listed twice (a mod applies to the first such card).");
-            if (!hand.Contains(id)) throw new ArgumentException(key + ": " + id + " is not in humanHand (mods apply to cards humanHand places).");
+            string handKey = key.Substring(0, key.Length - "Mods".Length);
+            if (!hand.Contains(id)) throw new ArgumentException(key + ": " + id + " is not in " + handKey + " (mods apply to cards " + handKey + " places).");
             SabberStoneCore.Model.Card card;
             try { card = EngineCards.FromId(id); }
             catch (KeyNotFoundException) { card = null; }
@@ -432,6 +488,18 @@ public sealed class DebugScenario
     {
         if (!values.TryGetValue(key, out string id)) return null;
         if (!HeroSkinData.All.ContainsKey(id) || known != null && !known(id)) throw new ArgumentException(key + ": unknown hero skin " + id);
+        return id;
+    }
+    // A hero card the engine implements and the client can draw, with the Hero Power its card names.
+    private static string HeroCard(Dictionary<string, string> values, string key, Func<string, bool> known)
+    {
+        if (!values.TryGetValue(key, out string id)) return null;
+        SabberStoneCore.Model.Card card = null;
+        try { card = EngineCards.FromId(id); }
+        catch (Exception) { card = null; }
+        if (card == null || card.Id != id || card.Type != SabberStoneCore.Enums.CardType.HERO || !card.Implemented
+            || known != null && !known(id))
+            throw new ArgumentException(key + ": not an implemented hero card the client knows: " + id);
         return id;
     }
     private static string Choice(Dictionary<string, string> values, string key, params string[] allowed)
@@ -503,6 +571,9 @@ public sealed class DebugScenario
         if (HumanHeroPower != null) lines.Add("humanHeroPower=" + HumanHeroPower);
         if (NpcSummonStats != null) lines.Add("npcSummonStats=" + NpcSummonStats);
         if (HumanHandMods.Count > 0) lines.Add("humanHandMods=" + string.Join(",", HumanHandMods));
+#if !SOLOSTONE_RELEASE
+        if (NpcHandMods.Count > 0) lines.Add("npcHandMods=" + string.Join(",", NpcHandMods));
+#endif
         Add("humanHandHealth", HumanHandHealth); Add("humanHandHealthWing", HumanHandHealthWing);
         if (HumanHandClear) lines.Add("humanHandClear=1");
         if (HumanManaRaw != null) lines.Add("humanManaRaw=" + HumanManaRaw);
@@ -515,6 +586,9 @@ public sealed class DebugScenario
         if (Overdraw != null) lines.Add("overdraw=" + Overdraw);
         if (HumanSkin != null) lines.Add("humanSkin=" + HumanSkin);
         if (NpcSkin != null) lines.Add("npcSkin=" + NpcSkin);
+        if (NpcHero != null) lines.Add("npcHero=" + NpcHero);
+        Add("npcDeck", NpcDeck);
+        if (MissionId != 0) lines.Add("missionId=" + MissionId.ToString(CultureInfo.InvariantCulture));
         if (HeroAttack != null) lines.Add("heroAttack=" + HeroAttack);
         if (HeroPower != null) lines.Add("heroPower=" + HeroPower);
         if (HeroPowerUpgrade != null) lines.Add("heroPowerUpgrade=" + HeroPowerUpgrade);
@@ -537,13 +611,21 @@ public sealed class DebugScenario
         path = path ?? Path;
         // A new stage must never report a previous match's applied scenario in this same launch.
         RecordOutcome("absent", "No scenario file for this match", runId);
+        if (string.IsNullOrEmpty(path)) return null;
         bool bound = false;
         string status = "unreadable";
+        string claimed = RetiredName(path, "claimed");
+        string retirement = "rejected";
+        bool ownsFile = false;
         try
         {
-            if (!File.Exists(path)) return null;
+            // A writer may publish the next scenario as soon as the shared name is free.
+            try { File.Move(path, claimed); }
+            catch (FileNotFoundException) { return null; }
+            catch (DirectoryNotFoundException) { return null; }
+            ownsFile = true;
             var text = new System.Text.StringBuilder();
-            using (var reader = File.OpenText(path))
+            using (var reader = File.OpenText(claimed))
             {
                 string row;
                 while ((row = reader.ReadLine()) != null)
@@ -564,18 +646,21 @@ public sealed class DebugScenario
             if (scenario.BoundRunId == null) throw new InvalidOperationException("the file has no runId line (not bound to a launch)");
             if (!string.Equals(scenario.BoundRunId, runId, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("the file's runId belongs to another launch");
-            scenario.SourcePath = path;
             RecordOutcome("armed", scenario.Describe(), runId);
             log?.Invoke("DEBUG_SCENARIO armed " + scenario.Describe());
+            retirement = "applied";
             return scenario;
         }
         catch (Exception error)
         {
             RecordOutcome(status, error.Message, runId);
             log?.Invoke("DEBUG_SCENARIO " + status + ", nothing applied: " + error.Message);
-            Retire(path, "rejected", log);
-            if (bound) throw new InvalidOperationException("Debug scenario refused: " + error.Message, error);
+            if (bound || !ownsFile) throw new InvalidOperationException("Debug scenario refused: " + error.Message, error);
             return null;
+        }
+        finally
+        {
+            if (ownsFile) Retire(claimed, RetiredName(path, retirement), log);
         }
 #else
         return null;
@@ -588,22 +673,12 @@ public sealed class DebugScenario
         try { if (!string.IsNullOrEmpty(path) && File.Exists(path)) File.Delete(path); } catch (Exception) { }
     }
 
-    // Renames the file away so it can never apply to a second match. Throws when it cannot (the caller refuses the start).
-    public void Consume(Action<string> log = null)
-    {
-        if (SourcePath == null) return;
-        string target = RetiredName(SourcePath, "applied");
-        File.Move(SourcePath, target);
-        log?.Invoke("DEBUG_SCENARIO consumed -> " + System.IO.Path.GetFileName(target));
-        SourcePath = null;
-    }
-
     private static string RetiredName(string path, string kind) =>
-        path + "." + kind + "-" + DateTime.UtcNow.ToString("yyyyMMddTHHmmssfffZ", CultureInfo.InvariantCulture);
+        path + "." + kind + "-" + DateTime.UtcNow.ToString("yyyyMMddTHHmmssfffZ", CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N");
 
-    private static void Retire(string path, string kind, Action<string> log)
+    private static void Retire(string path, string target, Action<string> log)
     {
-        try { File.Move(path, RetiredName(path, kind)); }
+        try { File.Move(path, target); }
         catch (Exception error)
         {
             try { File.Delete(path); }
@@ -612,6 +687,30 @@ public sealed class DebugScenario
     }
 
 #if ENGINE_SOURCE
+#if !SOLOSTONE_RELEASE
+    internal void ValidateSandboxStage()
+    {
+        if (FirstPlayer.HasValue || NpcPet != null || Encounter != null || HumanSkin != null || NpcSkin != null
+            || BoundRunId != null || SandboxLaunchId != null || HumanStartOfGame.Count != 0 || NpcStartOfGame.Count != 0)
+            throw new InvalidOperationException("Launch-only scenario settings cannot be used with sandbox-stage.");
+    }
+
+    internal string PrepareSandboxStage(EngineGame game, int entityIdFloor = 0)
+    {
+        // SetIndexer restores both counters after reading their post-incrementing getters.
+        if (entityIdFloor > 0) game.SetIndexer(Math.Max(game.NextId, entityIdFloor), game.NextOop);
+        ApplyOpening(game);
+        foreach (var decision in game.GetPendingDecisions().ToArray())
+            if (!game.TryAnswer(new SabberStoneCore.Model.Decisions.DecisionAnswer(decision.Id, decision.ControllerId,
+                decision.Options.Select(option => option.OptionId)), out string error))
+                throw new InvalidOperationException(error);
+        string applied = Apply(game);
+        game.MainBegin();
+        string raw = ApplyAfterMainBegin(game);
+        applied = string.Join("; ", new[] { applied, raw }.Where(line => !string.IsNullOrEmpty(line)));
+        return applied.Length == 0 ? Describe() : applied;
+    }
+#endif
     // Everything Apply needs, checked without touching the game: room for the new deck/hand cards (a hand card also leaves
     // space for that player's next draw, so it is not burned). Returns null when it fits, else the reason.
     public string Validate(EngineGame game)
@@ -622,7 +721,7 @@ public sealed class DebugScenario
             if (hand > 0 && player.HandZone.FreeSpace < hand + 1) return name + " hand has no room for " + hand + " more cards plus its draw.";
             return null;
         }
-        foreach (string id in NpcDeckTop.Concat(HumanDeckTop).Concat(HumanStartOfGame).Concat(NpcStartOfGame).Concat(NpcHand).Concat(HumanHand).Concat(HumanOpeningHand).Concat(NpcOpeningHand).Concat(NpcBoard).Concat(HumanBoard))
+        foreach (string id in NpcDeck.Concat(NpcDeckTop).Concat(HumanDeckTop).Concat(HumanStartOfGame).Concat(NpcStartOfGame).Concat(NpcHand).Concat(HumanHand).Concat(HumanOpeningHand).Concat(NpcOpeningHand).Concat(NpcBoard).Concat(HumanBoard))
             if (EngineCards.FromId(id) == null) return "unknown card " + id;
         if (HumanCorpses.HasValue && (!game.EnableCorpses || game.Player1.Hero.Card.Class != SabberStoneCore.Enums.CardClass.DEATHKNIGHT))
             return "humanCorpses needs a Death Knight with Corpses enabled.";
@@ -632,6 +731,7 @@ public sealed class DebugScenario
             NpcOpeningHand.Count > game.Player2.HandZone.Count(c => c.Card.Id != "GAME_005")) return "Opening hand has too few replaceable slots.";
         if (HumanSkin != null && HeroSkinData.All[HumanSkin].BaseHero != game.Player1.Hero.Card.Id) return "humanSkin class mismatch";
         if (NpcSkin != null && HeroSkinData.All[NpcSkin].BaseHero != game.Player2.Hero.Card.Id) return "npcSkin class mismatch";
+        if (NpcHero != null && game.Player2.Hero.Card.Id != NpcHero) return "npcHero was not applied";
         if (game.Player2.BoardZone.FreeSpace < NpcBoard.Count || game.Player1.BoardZone.FreeSpace < HumanBoard.Count) return "Board has no room for scenario bodies.";
         return Fit(game.Player2, "NPC", NpcDeckTop.Count + NpcStartOfGame.Count, NpcHand.Count)
             ?? Fit(game.Player1, "Human", HumanDeckTop.Count + HumanStartOfGame.Count, HumanHand.Count);
@@ -656,6 +756,9 @@ public sealed class DebugScenario
         return null;
     }
     private int npcPlayWarnedTurn = -1, npcPlayPendingSource = -1, npcPlayPendingTarget = -1;
+#if !SOLOSTONE_RELEASE
+    internal int ScriptedNpcPlaysRemaining => NpcPlayNext.Count - npcPlayIndex;
+#endif
 
     // Called after the NPC processed a task: when it is the play NextNpcPlay offered, that step is done.
     public void NpcPlayProcessed(SabberStoneCore.Tasks.PlayerTasks.PlayerTask task, Action<string> log)
@@ -760,7 +863,8 @@ public sealed class DebugScenario
         }
         var humanPlaced = new List<SabberStoneCore.Model.Entities.IPlayable>();
         var humanBodies = new List<SabberStoneCore.Model.Entities.Minion>();
-        void Hand(EngineController player, IReadOnlyList<string> ids, string name)
+        var npcPlaced = new List<SabberStoneCore.Model.Entities.IPlayable>();
+        void Hand(EngineController player, IReadOnlyList<string> ids, string name, List<SabberStoneCore.Model.Entities.IPlayable> placed)
         {
             if (ids.Count == 0) return;
             // Retail finds the human's opening Coin by its final hand position during the mulligan animation.
@@ -768,7 +872,7 @@ public sealed class DebugScenario
                 ? player.HandZone.FirstOrDefault(card => card.Card.Id == "GAME_005") : null;
             foreach (string id in ids) {
                 var card = EngineEntity.FromCard(player, EngineCards.FromId(id), zone: player.HandZone);
-                if (player == game.Player1) humanPlaced.Add(card);
+                placed.Add(card);
                 if (coin != null) player.HandZone.Swap(coin, card);
             }
             applied.Add(name + "=" + string.Join(",", ids) + " (hand " + player.HandZone.Count + ")");
@@ -811,22 +915,27 @@ public sealed class DebugScenario
         }
         Top(game.Player2, NpcDeckTop, "npcDeckTop"); Top(game.Player1, HumanDeckTop, "humanDeckTop");
         StartOfGame(game.Player1, HumanStartOfGame, "humanStartOfGame"); StartOfGame(game.Player2, NpcStartOfGame, "npcStartOfGame");
-        Hand(game.Player2, NpcHand, "npcHand"); Hand(game.Player1, HumanHand, "humanHand");
-        foreach (var mod in HumanHandMods)
+        Hand(game.Player2, NpcHand, "npcHand", npcPlaced); Hand(game.Player1, HumanHand, "humanHand", humanPlaced);
+        void ModifyHand(List<SabberStoneCore.Model.Entities.IPlayable> placed, IReadOnlyList<HandMod> mods, string key)
         {
-            // The first card placed by humanHand with this id. Cost goes through the persistent SET path (the Cost setter: it
-            // replaces the printed cost, is remembered against later cost recalculation and records a COST TagChange); stats go
-            // through the Character setters like the board stats.
-            var card = humanPlaced.First(placed => placed.Card.Id == mod.CardId);
-            if (mod.Cost.HasValue) card.Cost = mod.Cost.Value;
-            if (card is SabberStoneCore.Model.Entities.Minion handMinion)
+            foreach (var mod in mods)
             {
-                if (mod.Attack.HasValue) handMinion[SabberStoneCore.Enums.GameTag.ATK] = mod.Attack.Value;
-                if (mod.Health.HasValue) handMinion[SabberStoneCore.Enums.GameTag.HEALTH] = mod.Health.Value;
+                var card = placed.First(entity => entity.Card.Id == mod.CardId);
+                // The Cost setter persists the override across turn-start recalculation.
+                if (mod.Cost.HasValue) card.Cost = mod.Cost.Value;
+                if (card is SabberStoneCore.Model.Entities.Minion handMinion)
+                {
+                    if (mod.Attack.HasValue) handMinion[SabberStoneCore.Enums.GameTag.ATK] = mod.Attack.Value;
+                    if (mod.Health.HasValue) handMinion[SabberStoneCore.Enums.GameTag.HEALTH] = mod.Health.Value;
+                }
+                if (mod.Premium != 0) StagedPremiums[card.Id] = mod.Premium;
+                applied.Add(key + "=" + mod);
             }
-            if (mod.Premium != 0) StagedPremiums[card.Id] = mod.Premium;
-            applied.Add("humanHandMods=" + mod);
         }
+        ModifyHand(humanPlaced, HumanHandMods, "humanHandMods");
+#if !SOLOSTONE_RELEASE
+        ModifyHand(npcPlaced, NpcHandMods, "npcHandMods");
+#endif
         foreach (var (id, wing) in HumanHandHealth.Select(id => (id, false)).Concat(HumanHandHealthWing.Select(id => (id, true))))
         {
             // Parse keeps each id under one key, once.
@@ -932,6 +1041,9 @@ public sealed class DebugScenario
         }
         if (HumanSkin != null) applied.Add("humanSkin=" + HumanSkin);
         if (NpcSkin != null) applied.Add("npcSkin=" + NpcSkin);
+        if (NpcHero != null) applied.Add("npcHero=" + NpcHero);
+        if (NpcDeck.Count > 0) applied.Add("npcDeck=" + NpcDeck.Count + " cards");
+        if (MissionId != 0) applied.Add("missionId=" + MissionId.ToString(CultureInfo.InvariantCulture));
         return string.Join("; ", applied);
     }
 #endif

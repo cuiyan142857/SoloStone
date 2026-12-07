@@ -213,10 +213,11 @@ internal static class QuestLifecycleProof
 
     private static void AutomaticPlacementCards()
     {
+        foreach (string active in new[] { "TLC_426", "TIME_700" })
         foreach (string id in new[] { "FP1_004", "GIL_634", "TRL_530", "DAL_141", "DAL_141ts" })
         {
             var g = Fixture(); var p = g.Player1;
-            Play(g, p, "TLC_426");
+            Play(g, p, active);
             foreach (string secret in Secrets.Take(4)) Play(g, p, secret);
             var candidate = Entity.FromCard(p, Cards.FromId(Secrets[4]), zone: p.DeckZone);
             var rng = g.Random.CaptureState();
@@ -320,9 +321,11 @@ internal static class QuestLifecycleProof
         RejectQuest(full, full.Player1, "TLC_426");
         var legacy = Fixture(); Play(legacy, legacy.Player1, "UNG_942");
         RejectQuest(legacy, legacy.Player1, "TLC_426");
-        foreach (string id in Secrets) Play(legacy, legacy.Player1, id);
-        Core2026Proof.Check(legacy.Player1.SecretZone.Count == 5 && legacy.Player1.SecretZone.Quest != null,
-            "legacy quest retains independent capacity");
+        foreach (string id in Secrets.Take(4)) Play(legacy, legacy.Player1, id);
+        RejectPlay(legacy, legacy.Player1, Secrets[4]);
+        RejectQuest(full, full.Player1, "UNG_942");
+        Core2026Proof.Check(legacy.Player1.SecretZone.Count == 4 && legacy.Player1.SecretZone.Quest != null
+            && legacy.Player1.SecretZone.IsFull, "legacy quest occupies one shared slot");
         AutomaticPlacement(); AutomaticPlacementCards(); RetainedSecret(); ModernLegendaryCondition();
         PinnedRule_RewardWaitsForHandSpace(false); PinnedRule_RewardWaitsForHandSpace(true);
         Console.WriteLine("PASS quest lifecycle");

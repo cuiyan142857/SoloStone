@@ -163,10 +163,11 @@ internal static class NativeResultsUI
                 })));
     }
 
-    private static bool BeforeHeroRewardText(int __1, ref string __3, ref string __4, ref bool __result)
+    private static bool BeforeHeroRewardText(TAG_CLASS __0, int __1, ref string __3, ref string __4, ref bool __result)
     {
-        if (!Active) return true;
-        __3 = LocalResultsXp.NextCoreRewardText(flow.Receipt.HeroClass, __1);
+        string hero = Active ? flow.Receipt.HeroClass : NativeRunModes.FightXpHero;
+        if (hero == null || (!Active && (TAG_CLASS)(int)SabberStoneCore.Model.Cards.FromId(hero).Class != __0)) return true;
+        __3 = LocalResultsXp.NextCoreRewardText(hero, __1);
         __4 = ""; __result = __3.Length > 0;
         return false;
     }
@@ -273,6 +274,11 @@ internal static class NativeResultsUI
 
     private static void BeforeScoopShow(EndGameTwoScoop __instance, ref bool showXPBar)
     {
+        if (NativeRunModes.OwnsMatch && __instance == EndGameScreen.Get()?.m_twoScoop)
+        {
+            showXPBar = NativeRunModes.PresentFightXp();
+            return;
+        }
         if (screen == null || __instance != screen.m_twoScoop) return;
         showXPBar = false;
         if (flow.Phase != LocalResultsPhase.AwaitNativeScreen) return;
@@ -312,16 +318,17 @@ internal static class NativeResultsUI
         try
         {
             var r = flow.Receipt;
-            var league = NativeUIProbe.ResolveMedalLeague(r.Position(false), out _);
+            var format = r.Classic ? PegasusShared.FormatType.FT_CLASSIC : PegasusShared.FormatType.FT_STANDARD;
+            var league = NativeUIProbe.ResolveMedalLeague(r.Position(false), out _, r.Classic);
             int top = league.Ranks.Max(row => row.StarLevel);
             var rows = league.Ranks.Select(row => new LadderRankRow {
                 StarLevel = row.StarLevel, Stars = row.Stars, Legend = row.StarLevel == top }).ToArray();
             var before = NativeUIProbe.ProjectMedal(LadderRules.Medal(r.Position(false), league.ID, rows, r.ArrivedByWinBefore, r.Pace.Ladder),
-                r.Ladder.RatingBefore, r.SeasonGamesBefore, r.SeasonWinsBefore);
+                r.Ladder.RatingBefore, r.SeasonGamesBefore, r.SeasonWinsBefore, classic: r.Classic);
             var after = NativeUIProbe.ProjectMedal(LadderRules.Medal(r.Position(true), league.ID, rows, r.ArrivedByWinAfter, r.Pace.Ladder),
-                r.Ladder.RatingAfter, r.SeasonGamesAfter, r.SeasonWinsAfter);
+                r.Ladder.RatingAfter, r.SeasonGamesAfter, r.SeasonWinsAfter, classic: r.Classic);
             var translator = new MedalInfoTranslator(after, before);
-            rankChange = translator.GetChangeType(NativeUIProbe.LocalDeckFormat).ToString();
+            rankChange = translator.GetChangeType(format).ToString();
             NativeRewardUI.LoadRaw(RankPrefab, raw => {
                 if (!flow.IsCurrent(match, generation, LocalResultsPhase.Rank)) return;
                 GameObject instance = null;
@@ -333,7 +340,7 @@ internal static class NativeResultsUI
                     finally { instantiatingRank = false; }
                     foreach (var array in instance.GetComponentsInChildren<RankedStarArray>(true)) TrackRankArray(array);
                     rank = instance.GetComponent<RankChangeTwoScoop_NEW>() ?? throw new InvalidOperationException("Rank component missing.");
-                    rank.Initialize(translator, NativeUIProbe.LocalDeckFormat, () => {
+                    rank.Initialize(translator, format, () => {
                         if (!flow.IsCurrent(match, generation, LocalResultsPhase.Rank)) return;
                         rankClickable = false; rank = null;
                         flow.Complete(match, generation, LocalResultsPhase.Rank);

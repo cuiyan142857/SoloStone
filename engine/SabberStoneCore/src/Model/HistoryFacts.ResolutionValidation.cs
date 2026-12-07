@@ -281,7 +281,7 @@ namespace SabberStoneCore.Model
                 s.AttackDamage,s.AttackerIncarnation,s.AttackerDefinition,s.TargetPreHitHealth,s.TargetPreHitArmor,s.ResolutionId);
             if(f is AttackFinishedFact e) return new AttackFinishedFact(f.Sequence,f.Turn,f.ControllerId,f.ActiveControllerId,e.AttackId,Visible(e.AttackerId),e.AttackerType,Visible(e.TargetId),e.TargetControllerId,e.TargetType,e.Origin,e.ReachedCombat);
             if(f is MinionDiedFact death) return new MinionDiedFact(f.Sequence,f.Turn,f.ControllerId,f.ActiveControllerId,Visible(death.EntityId),death.Definition,
-                death.Definition.ReadDefinition(),death.OriginKnown?death.StartedInDeck:(bool?)null,death.Incarnation,death.FromPlayId,death.PlayedTurn,death.IsTreant,death.CostAtDeath,
+                death.Definition.ReadDefinition(),death.OriginKnown?death.StartedInDeck:(bool?)null,death.Incarnation,death.FromPlayId,death.PlayedTurn,death.IsTreant,death.CostAtDeath,death.HadDeathrattle,
                 Visible(death.SourceId),death.SourceControllerId,death.Cause,death.CastId,death.ResolutionId,death.FatalDamageSequence);
             if(f is ControlChangedFact control) return new ControlChangedFact(f.Sequence,f.Turn,f.ControllerId,f.ActiveControllerId,Visible(control.EntityId),control.FromIncarnation,control.ToIncarnation,
                 control.FromControllerId,control.ToControllerId,Visible(control.SourceId),control.SourceControllerId,control.CastId,control.ResolutionId);

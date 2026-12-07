@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using SabberStoneCore.Enums;
 using SabberStoneCore.EffectSystem;
+using SabberStoneCore.Enchants;
 using SabberStoneCore.Kettle;
 using SabberStoneCore.Model;
 using SabberStoneCore.Model.Entities;
@@ -192,17 +193,14 @@ namespace SabberStoneCore.Actions
         public static bool CanInstall(Controller controller, Card card)
         {
             var zone = controller.SecretZone;
-            if (card[(GameTag)1192] != 0) return zone.OccupiedSecretSlots + (zone.Quest != null && !zone.ModernQuests.Any(q => q.Card[(GameTag)1192] != 0) ? 1 : 0) < 5
-                && !zone.ModernQuests.Any(q => q.Card.IsSameCardAs(card)) && !(zone.Quest != null && zone.Quest.Card.IsSameCardAs(card));
+            if (zone.IsFull) return false;
+            if (card[(GameTag)1192] != 0) return !zone.HasSameCard(card);
             if (zone.Quest != null) return false;
-            if (zone.ModernQuests.Any(q => q.Card[(GameTag)1192] != 0) && zone.IsFull) return false;
             if (zone.ModernQuests.Any(q => q.Card[(GameTag)1192] == 0))
-                return ComponentGroups.TryGetValue(card.AssetId, out int group) && !zone.IsFull
+                return ComponentGroups.TryGetValue(card.AssetId, out int group)
                     && zone.ModernQuests.Where(q => q.Card[(GameTag)1192] == 0).All(q => !q.Card.IsSameCardAs(card)
                         && ComponentGroups.TryGetValue(q.Card.AssetId, out int other) && other == group);
-            if (Groups.TryGetValue(card.AssetId, out var components)) return zone.FreeSpace >= components.Length;
-            // Legacy-only games retain their independent quest slot.
-            return !QuestDefinition.TryGet(card.AssetId, out _) || !zone.IsFull;
+            return !Groups.TryGetValue(card.AssetId, out var components) || zone.FreeSpace >= components.Length;
         }
 
         public static bool Install(Spell spell)

@@ -19,13 +19,16 @@ names = ["TryReadBatch", "CanCraft", "Price", "CraftingEvent", "Permission", "Be
          "AllowAction", "AllowUpgrade", "BeforeCreate", "BeforeDisenchant", "BeforeUpgradeEvent", "PendingDisenchants", "ProtectPremiumButton",
          "CloseFailed", "CommitMass", "MassResponse", "MassUnblocked", "SafeStep", "TryMassTotals",
          "PreviewMass", "MassCompleted", "Synchronize", "RefreshDust", "RefreshPage", "ShowError",
-         "FinishClose", "HasMassExtras", "LedgerPreviewCard", "WarnMassRefresh", "ShowRefreshError", "SettlementDust",
-         "FeaturedCardSet", "CoreCardSet", "ShownCardIsCore", "AllowTokenCraft", "ShowTokenCraft", "TokenCraftLabel", "UiLabel", "UiText", "SetUiText"]
+         "FinishClose", "HasMassExtras", "LedgerPreviewCard", "WarnMassRefresh", "ShowRefreshError", "SettlementDust", "RefreshProfileDust",
+         "FeaturedCardSet", "CoreCardSet", "ShownCardIsCore", "AllowTokenCraft", "ShowTokenCraft", "TokenCraftLabel", "UiLabel", "UiText", "SetUiText",
+         "ClassicTransaction", "ClassicDisenchantCount"]
 ledger = (Path(__file__).parents[2] / "plugin/LocalCraftingLedger.cs").read_text()
 parts = [block(r"internal interface ICraftingLedger", ledger)]
 body = [block(r"    private sealed class BatchCompletion")]
-for name in ["batch", "closing", "massCompleting, massListenersFailed", "massResponse", "massRefreshErrorShown"]:
+for name in ["batch", "closing", "closingHadPending", "closingPendingCardId", "massCompleting, massListenersFailed", "massResponse", "massRefreshErrorShown", "massPreviewIncomplete", "massPreviewed"]:
     body.append(re.search(r"    private static [^\n]+ " + name + r";", source).group())
+for name in ["RedirectClassicTransaction"]:
+    body.append(re.search(r"    internal static bool " + name + r"\([^;]+;", source).group())
 body.append(re.search(r"    private static bool Enabled => [^;]+;", source).group())
 body.append(re.search(r"    private static bool Eligible\([^;]+;", source).group())
 body.append(re.search(r"    private static bool Disenchantable\([^;]+;", source).group())
@@ -42,5 +45,5 @@ for name in names:
     pattern = r"    (?:private|internal) static [^\n]+ " + name + r"\("
     if re.search(pattern, source):
         body.append(block(pattern))
-Path(sys.argv[1]).write_text("using System;\nusing System.Collections.Generic;\nusing System.Linq;\nusing System.Reflection;\nusing UnityEngine;\n" +
+Path(sys.argv[1]).write_text("using System;\nusing System.Collections.Generic;\nusing System.Linq;\nusing System.Reflection;\nusing System.Reflection.Emit;\nusing UnityEngine;\n" +
     "\n".join(parts) + "\ninternal static partial class NativeCrafting\n{\n" + "\n".join(body) + "\n}\n")

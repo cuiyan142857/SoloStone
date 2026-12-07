@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 
 // Source check for the "skip Untouchable minions" rule. Untouchable minions (Dormant ones and permanents such as Nether Portal)
 // cannot be targeted or counted by effects, but a raw enumeration of a BoardZone sees them. Every card under
-// engine/SabberStoneCore/src/CardSets/Client reads board minions through BoardZone.Interactable (or GetAll), or says why a raw
+// the enforced files reads board minions through BoardZone.Interactable (or GetAll), or says why a raw
 // read is right with an "untouchable-ok: <reason>" comment on the same line or the line above. Occupancy (IsFull, FreeSpace,
 // SlotCount) is not a read of minions and is not flagged.
 internal static class UntouchableBoardSourceCheck
@@ -24,32 +24,37 @@ internal static class UntouchableBoardSourceCheck
     internal static void Run()
     {
         SelfTest();
-        string client = Path.Combine(EngineSrc(), "CardSets", "Client");
+        string src = EngineSrc();
+        string cardSets = Path.Combine(src, "CardSets");
+        string client = Path.Combine(cardSets, "Client");
         if (!Directory.Exists(client)) throw new Exception("UntouchableBoardSourceCheck: folder missing: " + client);
-        var files = Directory.GetFiles(client, "*.cs", SearchOption.AllDirectories).OrderBy(f => f, StringComparer.Ordinal).ToArray();
-        if (files.Length == 0) throw new Exception("UntouchableBoardSourceCheck: no .cs file under " + client);
+        var clientFiles = Directory.GetFiles(client, "*.cs", SearchOption.AllDirectories);
+        if (clientFiles.Length == 0) throw new Exception("UntouchableBoardSourceCheck: no .cs file under " + client);
+        string conditions = Path.Combine(src, "Conditions", "SelfCondition.cs");
+        if (!File.Exists(conditions)) throw new Exception("UntouchableBoardSourceCheck: file missing: " + conditions);
+        var enforced = clientFiles.Concat(Directory.GetFiles(cardSets, "*CardsGen.cs")).Append(conditions)
+            .ToHashSet(StringComparer.Ordinal);
         var found = new List<Finding>();
-        foreach (var f in files) found.AddRange(Scan(File.ReadAllText(f), Rel(f)));
+        foreach (var f in enforced.OrderBy(f => f, StringComparer.Ordinal)) found.AddRange(Scan(File.ReadAllText(f), Rel(f)));
         if (found.Count != 0)
             throw new Exception("UntouchableBoardSourceCheck: " + found.Count + " unmarked raw read(s) of board minions or IsDormant. "
                 + "Use BoardZone.Interactable, or add `// untouchable-ok: <reason>` on the line or the line above.\n"
                 + string.Join("\n", found.Select(x => $"  {x.File}:{x.Line}: {x.Snippet}")));
-        Console.WriteLine($"PASS untouchable board source check: {files.Length} files under CardSets/Client, 0 unmarked raw reads");
+        Console.WriteLine($"PASS untouchable board source check: {enforced.Count} files, 0 unmarked raw reads");
 
-        // Informational: the same rule is not enforced outside CardSets/Client yet.
         int outside = 0; var perFile = new SortedDictionary<string, int>(StringComparer.Ordinal);
-        foreach (var f in Directory.GetFiles(EngineSrc(), "*.cs", SearchOption.AllDirectories))
+        foreach (var f in Directory.GetFiles(src, "*.cs", SearchOption.AllDirectories))
         {
-            if (f.StartsWith(client + Path.DirectorySeparatorChar, StringComparison.Ordinal)) continue;
+            if (enforced.Contains(f)) continue;
             int n = Scan(File.ReadAllText(f), Rel(f), ignoreMarkers: true).Count;
             if (n != 0) { outside += n; perFile[Rel(f)] = n; }
         }
-        Console.WriteLine($"INFO raw board reads outside CardSets/Client (not enforced): {outside} in {perFile.Count} files");
+        Console.WriteLine($"INFO raw board reads outside the enforced set (not enforced): {outside} in {perFile.Count} files");
         if (Environment.GetEnvironmentVariable("UNTOUCHABLE_LIST_OUTSIDE") == "1")
             foreach (var kv in perFile) Console.WriteLine($"  {kv.Key}: {kv.Value}");
     }
 
-    private static string EngineSrc([System.Runtime.CompilerServices.CallerFilePath] string here = "")
+    internal static string EngineSrc([System.Runtime.CompilerServices.CallerFilePath] string here = "")
     {
         // The build output may live outside the repository, so also start from this source file and the working directory.
         foreach (string start in new[] { Path.GetDirectoryName(here), Directory.GetCurrentDirectory(), AppContext.BaseDirectory })
@@ -153,8 +158,8 @@ internal static class UntouchableBoardSourceCheck
         return k < i ? s.Substring(k + 1, i - k) : s[i].ToString();
     }
 
-    // Comments, string and char literals become spaces (newlines kept) so identifiers inside them never match.
-    internal static string Strip(string s)
+    // Keep offsets when masking comments and literals so findings can refer back to the original source.
+    internal static string Strip(string s, Action<string> onStringLiteral = null)
     {
         var sb = new StringBuilder(s.Length);
         int i = 0;
@@ -172,6 +177,7 @@ internal static class UntouchableBoardSourceCheck
             bool plain = c == '"' || (c == '$' && i + 1 < s.Length && s[i + 1] == '"');
             if (verbatim || plain)
             {
+                int literalStart = i;
                 bool interpolated = false;
                 while (s[i] != '"') { if (s[i] == '$') interpolated = true; sb.Append(' '); i++; }
                 sb.Append(' '); i++;
@@ -195,6 +201,7 @@ internal static class UntouchableBoardSourceCheck
                     if (s[i] == '"') { sb.Append(' '); i++; break; }
                     sb.Append(s[i] == '\n' ? '\n' : ' '); i++;
                 }
+                if (!interpolated && onStringLiteral != null) onStringLiteral(s.Substring(literalStart, i - literalStart));
                 continue;
             }
             if (c == '\'' )

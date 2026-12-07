@@ -15,6 +15,7 @@ internal static class HeraldTierDisplayProof
     {
         Lean_VariantOfCount();
         Unpinned_ResummonTakesCurrentTier();
+        SilenceReturnsPrintedCounter();
         Console.WriteLine("PASS Herald tier display: tiered cards, variant 0,1,0,1,2 by count (not stored), resummon at current tier, copy keeps factor");
     }
 
@@ -23,7 +24,8 @@ internal static class HeraldTierDisplayProof
     {
         foreach (string id in new[] { "CATA_725t", "CATA_565t", "CATA_780t", "CATA_525t", "CATA_158t", "CATA_580t",
             "CATA_726t", "CATA_726t1", "CATA_150t", "CATA_150t1", "CATA_151t", "CATA_151t1", "CATA_153t", "CATA_153t1",
-            "CATA_154t", "CATA_154t1", "CATA_155t", "CATA_155t1" })
+            "CATA_154t", "CATA_154t1", "CATA_155t", "CATA_155t1",
+            "CATA_190h" })   // #278: Deathwing, Worldbreaker carries the same three upgrade texts (facts "@" variants).
             Check(HeraldRules.IsTiered(Cards.FromId(id)), id + " follows the Herald tier");
         foreach (string id in new[] { "CATA_432t1", "CS2_182", "CATA_726", "CATA_580" })
             Check(!HeraldRules.IsTiered(Cards.FromId(id)), id + " does not");
@@ -61,5 +63,25 @@ internal static class HeraldTierDisplayProof
         var copy = (Minion)Generic.Copy(p, back, back, Zone.PLAY); g.DeathProcessingAndAuraUpdate();
         Check(copy[HeraldRules.RealizedFactor] == 2 && copy.BaseHealth == back.BaseHealth,
             "Unpinned lean: a copy keeps its source's factor, not the current tier");
+    }
+
+    // #275: Silence returns the Soldier to its printed self, so the text counter follows the printed card. The client builds
+    // "Deal {0} damage" from TAG_SCRIPT_DATA_NUM_1 and has no silenced-text suppression (pinned IL, Assembly-CSharp), so a zero
+    // counter would read "Deal 0 damage"; the printed counter reads like the silenced card's printed stats.
+    private static void SilenceReturnsPrintedCounter()
+    {
+        var g = HeraldProof.New(CardClass.WARRIOR); var p = g.Player1;
+        var source = Summon(p, "CS2_182");
+        HeraldProof.Herald(g, p, source); HeraldProof.Herald(g, p, source);
+        var soldier = HeraldProof.Herald(g, p, source);   // summoned at tier 2 (count 2 -> factor 2)
+        Check(soldier[HeraldRules.RealizedFactor] == 2
+            && soldier[GameTag.TAG_SCRIPT_DATA_NUM_1] == 2 * soldier.Card[GameTag.TAG_SCRIPT_DATA_NUM_1],
+            "tier 2 Soldier doubles the printed text counter");
+        soldier.Silence();
+        Check(soldier[GameTag.TAG_SCRIPT_DATA_NUM_1] == soldier.Card[GameTag.TAG_SCRIPT_DATA_NUM_1]
+            && soldier.Card[GameTag.TAG_SCRIPT_DATA_NUM_1] > 0,
+            "#275: silence returns the text counter to the printed card, not 0 (no 'Deal 0 damage')");
+        Check(soldier[HeraldRules.RealizedFactor] == 0 && soldier.AttackDamage == soldier.Card.ATK
+            && soldier.BaseHealth == soldier.Card.Health, "silence still resets the realized stats to printed");
     }
 }

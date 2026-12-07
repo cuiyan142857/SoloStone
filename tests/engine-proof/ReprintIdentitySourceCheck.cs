@@ -20,8 +20,9 @@ internal static class ReprintIdentitySourceCheck
         ("Model/HistoryFacts.Extensions.cs", "scope.Card.Id!=card.Id", "transfer bookkeeping on the very entity being moved"),
         ("Model/DarkGifts.cs", "e.Card.Id != except", "enchantment id filter"),
         ("Model/Rewind/RewindRules.cs", "source.Card.Id != t.SourceCardId", "rewind validation of the recorded source printing"),
-        ("Model/Entities/Entity.cs", "p.Card.Id == options[", "choose-one option lookup by exact option card"),
+        ("Model/Entities/Entity.cs", "Card.Id == option.Id", "choose-one option lookup by exact option card"),
         ("Actions/DecisionSpell.cs", "source.Card.AssetId != completion.DefinitionDbfId", "witness of the exact definition a decision was recorded with"),
+        ("Actions/DormantRules.cs", "actor.Card.Id == whileDormantId", "matches the exact registered WhileDormant enchantment"),
         ("Actions/CostRules.cs", "e.Card.Id == original.Card.Id", "enchantment ordinal match when copying"),
         ("Actions/AutonomousTurnRules.cs", "Card.Id == ability", "lookup of a hero power by id"),
         ("Actions/CombatRules.cs", "FyrakkTheBlazing.DbfId", "literal dbf of a card with no reprint"),
@@ -85,6 +86,7 @@ internal static class ReprintIdentitySourceCheck
         ("Effects/DiscoverEntitiesWithDarkGiftThenContinueTask.cs", "p.Card.Identity).Distinct()", "already identity keys"),
         ("Effects/EffectContext.cs", "card.DbfId == (recipeDbfId ?? Source.Card.AssetId)", "pool declaration lookup by the declaring card's dbf"),
         ("Kettle/PowerHistory.cs", "Entity.Id == card.Id", "entity ids"),
+        ("Loader/ClassicMatchCatalog.cs", "cards.Select(c => c.AssetId).Distinct()", "each installed Classic printing must have its own dbf"),
         ("Loader/AssembleCatalog.cs", "entry.DbfId == card.AssetId", "catalog lookup of one exact printing"),
         ("Loader/ClientOverlay.cs", "c.AssetId == definition.DbfId", "overlay load integrity check"),
         ("Loader/TargetingPredicates.cs", "ent[m] == span[i].Card.AssetId", "targeting table lookup by dbf"),
@@ -99,6 +101,13 @@ internal static class ReprintIdentitySourceCheck
         ("Tasks/SimpleTasks/DiscoverTask.cs", "cardsToDiscover[0].Distinct().ToArray()", "the frozen legacy-pool branch keeps its exact draws"),
         ("Tasks/SpecificTask.cs", "id == m.Card.Id", "legacy entourage token ids"),
         ("Tasks/SpecificTask.cs", "nextId == currentPower.Card.Id", "hero power id, Dr. Boom"),
+        ("Actions/BossRules.cs", "NoDraws.Contains(controller.Hero.Card.AssetId)", "catalog of boss hero dbfs, a lookup by id"),
+        ("Actions/PermanentStealthRules.cs", "PlayerEnchantments.Contains(e.Card.AssetId)", "catalog of player enchantment dbfs"),
+        ("CardSets/IcecrownCardsGen.cs", "m.Card.Id == id", "the four exact Horseman summon tokens"),
+        ("CardSets/LootapaloozaCardsGen.cs", "m.Card.Id == id", "the four exact basic Totem summon tokens"),
+        ("CardSets/Client/Adventures/DungeonRun/DungeonRunActiveTreasures.cs", "p.Card.Id == Hilt", "literal id of a run token with no reprint"),
+        ("CardSets/Client/Adventures/DungeonRun/DungeonRunFinals.cs", "p.Card.Id == Darkspawn", "literal id of a boss token with no reprint"),
+        ("CardSets/Client/Adventures/DungeonRun/DungeonRunFinals.cs", "m.Card.Id == MasterChest", "literal id of a boss token with no reprint"),
     };
 
     internal static void Run()

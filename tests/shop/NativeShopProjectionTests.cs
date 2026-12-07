@@ -3,7 +3,9 @@ partial class NativeShopProjectionHarness
 {
     private static LocalProfile Profile;
     private static Dictionary<long, LocalDeck> decks = new();
-    private static int grants, boosters, cosmetics, ranks;
+    private static int grants, boosters, cosmetics, ranks, warnings;
+    private sealed class LogDouble { internal void LogWarning(string message) => warnings++; }
+    private static LogDouble log = new();
     private static class NativeTestControl { internal static void AssertMainThread() { } }
     private static void PublishBoosters() => boosters++;
     private static void RefreshCosmetics() => cosmetics++;
@@ -63,6 +65,10 @@ partial class NativeShopProjectionHarness
             check(CollectionManager.Instance.Creates == 1 && CollectionManager.Instance.GetDeck(receipt.Granted.DeckId.Value).Loaded,
                 "retry finishes saved deck once, beforeCreation=" + beforeCreation);
             check(cosmetics == 2 && ranks == 2 && boosters == 3, "shared projection completes notifications after retry");
+            int warningsBefore = warnings, cosmeticsBefore = cosmetics;
+            profile.DeleteDraft(receipt.Granted.DeckId.Value);
+            RefreshShopPurchase(receipt);
+            check(warnings == warningsBefore + 1 && cosmetics == cosmeticsBefore + 1, "deleted deck replay logs warning and still refreshes cosmetics");
         }
         Profile = null;
     }

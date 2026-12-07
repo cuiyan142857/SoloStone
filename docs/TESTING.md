@@ -7,6 +7,66 @@ New to the tests? Start with the short [testing guide](TESTING-GUIDE.md): why th
 This page says which tests are in this repository, how to run them, and which ones are not here yet. Run every command
 from the repository root.
 
+## Testing Classic card rules and replaying a Classic match
+
+With the client references in place, run these PowerShell commands from the worktree.
+Use a Python environment with UnityPy installed and set `$client` to your installed SoloStone client directory.
+
+```powershell
+$env:SOLOSTONE_CLASSIC_MATCH_CACHE = (Resolve-Path (python tools/classic_match_cache.py $client private/cache)).Path
+dotnet run -c Release --project tests/classic-cards/ClassicCards.csproj -- --coverage private/classic-coverage.tsv
+dotnet run -c Release --project tests/native-match/NativeMatchTests.csproj -- --classic-match-only
+python tests/run.py --suite classic-profile-client
+```
+
+The cache contains all 503 installed Classic definitions and stays under the ignored `private/` directory. The `classic-cards-client` suite plays each of the 382 collectibles and runs targeted scenarios for the historical rules. The `classic-legacy-client` suite also runs the shared card proofs against the installed Classic printings. The `classic-cards` CI suite uses synthetic definitions.
+The proof starts two disposable profiles, plays the same seed twice, compares the action traces, and checks settlement and reload.
+Remove the process environment variable when finished to return to the ordinary test catalog.
+
+`classic-profile-client` also verifies the V18-to-V19 migration and opens a populated save in fresh processes with a missing Classic UI binding or an incomplete card table. It plays and settles Standard, then reopens the save with Classic restored and compares the collection, decks, ladder, purchases and pack counters. An interrupted Classic match releases its slot without a loss. A previously committed pack reveal finishes without drawing again. The launcher suite checks that a missing shared binding still refuses startup. Classic-only binding rows are listed by exact signature in `plugin/classic-bindings.txt`.
+
+### Testing the default Classic facts overlay
+
+The game verifies the installed Classic gameplay definitions against HearthSim build `254477`, then stores a sparse
+overlay at `cache/classic/overlay-254477.xml` under the SoloStone installation. It verifies the cached overlay and native
+card IDs on later launches. The generated data stays on the machine, and startup needs no download. If the installed
+rules differ from the pin, Classic needs an overlay from the pinned source. Standard can still open the same profile.
+
+To test cold and warm starts, begin with the v2 cache above and run this command twice against a new scratch directory.
+
+```powershell
+dotnet run -c Release --project tests/classic-cards/ClassicCards.csproj -- --pinned-bootstrap private/classic-overlay-proof
+```
+
+The first run generates an overlay, and the second reuses it. To provision a compatible client whose rules differ from
+the pin, set `$cardDefs` to the [exact `254477` CardDefs.xml](https://github.com/HearthSim/hsdata/blob/254477/CardDefs.xml)
+and `$install` to your SoloStone installation folder.
+
+```powershell
+python tools/classic_facts_overlay.py --hsdata $cardDefs (Join-Path $install 'cache/classic/overlay-254477.xml')
+```
+
+The tool verifies the source file's SHA-256. Keep the source XML and generated overlay out of Git.
+
+### Classic NPC deck gauntlet
+
+With the same catalog configured, run a schedule through the shipped NPC pilots on both seats.
+
+```powershell
+dotnet run -c Release --project tests/npc-world/NpcWorldTests.csproj -- --classic-bench private/schedule.tsv private/recipes.tsv private/games.tsv
+```
+
+Each headerless schedule row has five tab-separated fields: game label, first deck ID, second deck ID,
+integer seed and skill ID (such as `skilled` or `elite`). Swap the two decks on a second row with the
+same seed for a paired game. The recipe input may be empty for curated decks. For each installed
+recipe adaptation, supply its base NPC deck ID and the selected native template's 30 space-separated
+card IDs in ordinal order as two tab-separated fields. Keep these client-derived inputs private.
+
+The output appends winner, half-turns, actions, driver fallbacks and diagnostics to each schedule row.
+The adjacent `.actions` file records individual moves. To audit passes on selected games, use
+`--classic-bench-audit` with a separate output path. It searches for lethal before each end turn
+and records a witness only when the line also wins on an exact copy of the authoritative position.
+
 ## Two tiers
 
 | Tier | Needs | Where it runs |
@@ -71,7 +131,7 @@ in ways that are not bugs.
 
 A `client` suite is **skipped, with the reason printed**, when `references/game` is incomplete or when data it needs
 (built locally from your client and never committed, such as the card export in `data/carddb/`) is missing. The summary
-line counts every skip, for example `34 of 40 suites passed, 6 skipped (progression-standard-batches, engine-proof-client,
+line counts every skip, for example `38 of 44 suites passed, 6 skipped (progression-standard-batches, engine-proof-client,
 standard-native-client, native-bindings, native-match, transport-invariants)` on a machine without a client. A skip is
 not a pass: look at the reason.
 
@@ -89,6 +149,11 @@ These suites read data that is exported from a Hearthstone client and so is neve
 | `data/carddb/37.0.0.254477/cards.json.gz` (the client's card export) | `engine-proof-client`, `native-match`, `transport-invariants`, `progression-standard-batches`; optional for `engine-proof` |
 | `data/carddb/37.0.0.254477/set-overrides.json` | `engine-proof-client`, `progression-standard-batches` |
 | `data/fx/empty-playeffect-37.0.0.254477.tsv` | `native-match` |
+
+For a compatibility run of `native-match` and `transport-invariants` on another local build, set
+`SOLOSTONE_TEST_CLIENT_BUILD` to the four-part `clientVersion` in the card export.
+Put the matching inputs in `data/carddb/<build>/cards.json.gz` and `data/fx/empty-playeffect-<build>.tsv`.
+The historical fixture default remains 37.0.0.254477.
 
 The tools that export these files from a client are not in this repository yet. Until they are, those suites are
 **skipped on any machine that does not already have the files**, and the runner prints which file is missing. A skip is
@@ -111,6 +176,7 @@ compiled hooks against your client. That needs `references/bepinex/BepInEx.dll` 
 | `fair-packs` | Pack opening: fair rolls, pity rules and the frozen pack results |
 | `ladder-rules` | Ranked ladder rules (stars, floors, rewards) and a simulated climb through a synthetic opponent world |
 | `recipes` | The shipped shop deck recipes validate and follow the recipe rules |
+| `runs` | Run modes (`plugin/Runs`, `data/runs/`): every run definition parses and names real cards, boss Hero Powers match their heroes, start decks are legal and the loot buckets are complete per class; it prints which entries are blocked by unimplemented cards; a whole shipped run plays for every class; the run rules (health, rewards, ties, losses, seeded replay, class-pool bundles, the every-class card back) on a fixture, and the save-data projection the client reads. Runs on the save (fights, crash replay, the card back grant and its ledger) are checked in `progression` |
 | `npc-world` | Opponent decks, skills, personalities, matchmaking and the opponent population |
 | `ai` | Opponent AI fairness: it may not see hidden information |
 | `npc-world-distribution` | The mistake distribution of the opponent skill tiers: 200 seeded trials per tier on six fixtures stay inside their priced bounds (the `--passivity-distribution` run of the `npc-world` program, about a minute; the default `npc-world` run leaves it out) |
@@ -129,7 +195,7 @@ compiled hooks against your client. That needs `references/bepinex/BepInEx.dll` 
 | `progression-standard-batches` | The Standard test loaners and batch manifests against the client's card export (about 14,000 checks). `client` tier: it needs `data/carddb/<build>/cards.json.gz` and `set-overrides.json`, built from your client and never committed, and is skipped without them. It needs no client library |
 | `shop` | The native shop: catalogue, purchases, deck tiles and art maths |
 | `native-match-logic` | The native match checks that need no client: the opponent turn runner, presentation and memory, rematch, the quest bot, 36 showcase games, fair-view privacy, coin-flip control, debug scenario lane paths and files, the match event log budget, NPC pet seats and the controller admission invariant. Slices: `--npc-runner-only`, `--npc-presentation-only`, `--rematch-only`, `--quests-only`, `--showcase-only`, `--npc-pets-only`, `--coin-flip-only`, `--debug-scenario-only`, `--fair-view-only`, `--match-event-log-only`, `--controller-admission-only`, `--hero-replacement-only`; any other argument fails |
-| `native-bindings-logic` | Plugin logic that needs no client: the crafting, matchmaking, rank, home, strings and status-routine hooks (built from extracts of the plugin sources), and the plugin source-text pins (achievement toast, reward UI and format lock code must contain, or must not contain, given text) |
+| `native-bindings-logic` | Plugin logic that needs no client: the crafting, matchmaking, rank, home, strings and status-routine hooks (built from extracts of the plugin sources), and the plugin source-text pins (achievement toast, reward UI, format lock and Dungeon Run screen code must contain, or must not contain, given text) |
 | `fx-harmony` | The effect patches applied by the real Harmony library under Mono. Needs `mono` |
 | `fire-fx-scene` | The fire effect scene helper |
 | `test-control` | Board trace request validation and per-frame sampling with stand-in game objects: both sides, slots/tags/positions, replacement, frame windows, errors and response bounds. Needs no client |
@@ -151,7 +217,7 @@ These suites compile or load your client's libraries. Run one with `python3 test
 
 | Suite | What it covers |
 |---|---|
-| `native-bindings` | The plugin's bindings: every client method it patches exists in your client libraries, the built plugin's references, and the pack hook IL. Its client-free checks are in `native-bindings-logic` |
+| `native-bindings` | The plugin's bindings: every client method it patches exists in your client libraries, the built plugin's references, the pack hook IL, and the Dungeon Run screen (its client contracts, and its own intermediate code: how the scene reaches the run screen, when Back answers, that Retire saves first). Its client-free checks are in `native-bindings-logic` |
 | `native-match` | The native match: plugin match logic on recorded games, and the recipe editor of the built plugin. Its checks that need no client run in `native-match-logic` |
 | `transport-invariants` | Engine-to-client transport: invariants over recorded and random games. It is the longest suite (about 50 minutes on a fast Mac) |
 
@@ -178,6 +244,17 @@ comparison and a `SKIPPED n x ...` total at the end. The comparisons that need t
 hero powers) are skipped in `engine-proof` even when the export is there, and run in `engine-proof-client`. Nothing is skipped silently. The client half builds with
 `-p:ClientTransport=true`, which defines `CLIENT_TRANSPORT`, adds the client's libraries and links the plugin's native match.
 
+### Wild card proofs
+
+The full engine proof run includes the Wild card groups. Run them alone with `--wild-sets-only`
+or select one group with its own flag, such as `--wild-y0a-pilot-cards-only`. The manifests under
+`tests/progression/batches/wild/` list the cases that run. Each case exercises the installed engine
+definition in three seeded games and checks clone and snapshot parity.
+
+The fixtures use the match's Wild pool policy. Wild-only generation membership is still pending, so
+a passing gameplay case does not certify that a card has full retail generation or native FX parity.
+Set `WILD_HELD=1` to run the optional diagnostic cases that report their results outside the manifest.
+
 ## Client drop prediction
 
 When you drag a card from your hand and drop it, the client doesn't wait for the game. It moves the card to the board at
@@ -190,8 +267,8 @@ row in that list, the client silently drops it. Seen so far:
 - a card created in hand gets no actor: it counts as in hand but never shows, and the queue can hang (#118, #82, #116, #183);
 - a hero card's new hero power never replaces the old one (#169, #88).
 
-**The rule:** in a human PLAY block, the list that moves the played card to PLAY may move no other card. R7 allows two:
-the hero a hero card replaces, and a weapon the played weapon replaces. A creation, zone move, hide, reveal or controller
+**The rule:** in a human PLAY block, the list that moves the played card to PLAY may move no other card. R7 allows the
+hero a hero card replaces. A creation, zone move, hide, reveal or controller
 change of any other card goes into a nested block (see `NativeMatch.NestPredictedPlayCreations`). Opponent plays aren't
 predicted, so their shape is free.
 
@@ -238,6 +315,7 @@ These need no R7 case, because the client loses nothing there:
 | Opponent AI (`plugin/Npc/`, `plugin/Bot*.cs`, `plugin/LocalBot.cs`) | `ai`, `ai-audit`, `ai-golden`, `ai-golden-audit`, `npc-world`, `npc-world-distribution`, `native-match-logic`, `engine-proof` |
 | Other plugin code `engine-proof` and `standard-native` compile (`plugin/Local*.cs`, `NativeUIProjection.cs`, `StandardProofNative.cs`) | `engine-proof`, `standard-native`, and your own judgement for the rest |
 | Opponent decks, skills or personalities (`data/npc/`) | `npc-world`, `ai-golden`, `native-match-logic` |
+| Run modes (`plugin/Runs/`, `data/runs/`, `plugin/LocalProfileRuns.cs`) | `runs`, `progression`. For the mode's screen in the client (`plugin/NativeRunModes.cs`) also `native-bindings-logic`, and with a client `native-bindings` |
 | Shop, recipes or card mastery (`data/shop/`, `data/progression/`, `plugin/LocalShop.cs`) | `cards`, `recipes`, `shop`, `recipe-picker`, `progression` |
 | The profile, rewards or economy (`plugin/Local*.cs`) | `progression`, `progression-extended`, `shop`, `ladder`, `ladder-extended`, `native-match-logic`, `native-bindings-logic` |
 | Native screens (`plugin/Native*.cs`, `plugin/Deck*.cs`) | `projection`, `deck-ui`, `shop`, `fx-harmony` |

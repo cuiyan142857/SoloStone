@@ -18,7 +18,7 @@ namespace SabberStoneCore.CardSets.Client.Sets
             card.Power = new Power { Trigger = new Trigger(TriggerType.AFTER_PLAY_MINION)
             {
                 SingleTask = new CustomTask((game, owner, source, target, stack) => {
-                    if (!(target is Minion minion) || minion.Zone != minion.Controller.BoardZone || minion.IsDead || minion.Untouchable) return;
+                    if (!(target is Minion minion) || !SabberStoneCore.Conditions.SelfCondition.IsStillInPlay.Eval(minion)) return;
                     // Scale once using the secret owner's bonuses, then split before prevention.
                     int amount = (6 + SabberStoneCore.Actions.SpellDamageRules.Bonus((IPlayable)source)) * (int)Math.Pow(2, owner.ControllerAuraEffects[GameTag.SPELLPOWER_DOUBLE]);
                     int hit = Math.Min(amount, minion.Health);

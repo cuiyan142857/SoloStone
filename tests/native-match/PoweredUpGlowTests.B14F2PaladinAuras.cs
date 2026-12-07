@@ -24,6 +24,36 @@ internal static partial class PoweredUpGlowTests
             (f, card) => ((Minion)card).AttackDamage == 5 && ((Minion)card).Health == 6);
     }
 
+    private static void NativeGelbinSharedCapacity()
+    {
+        var f = new Fixture();
+        var p = f.Player;
+        f.Process(PlayCardTask.Spell(p, f.Draw("TIME_700")));
+        f.Process(PlayCardTask.Spell(p, f.Draw("TLC_426")));
+        f.Process(PlayCardTask.Spell(p, f.Draw("EX1_287")));
+        var deckAuras = new[] { "TIME_009t1", "TIME_009t2", "TTN_851" }
+            .Select(id => SabberStoneCore.Model.Entities.Entity.FromCard(p, Cards.FromId(id), zone: p.DeckZone)).ToArray();
+        var gelbin = f.Draw("TIME_009");
+        f.Mana(10);
+        f.Flush();
+        int cursor = f.Entries.Count();
+        f.Process(PlayCardTask.Minion(p, gelbin));
+        var entries = f.Entries.Skip(cursor).ToArray();
+        foreach (var aura in deckAuras.Take(2))
+        {
+            Check(aura.Zone == p.SecretZone && entries.Any(e => e.HasShowEntity && e.ShowEntity.Entity == aura.Id
+                && e.ShowEntity.Name == aura.Card.Id && e.ShowEntity.Tags.Any(t => t.Name == (int)GameTag.ZONE
+                    && t.Value == (int)SabberStoneCore.Enums.Zone.SECRET)), "Gelbin reveals only the fitting deck Auras as native actors");
+        }
+        var overflow = deckAuras.Last();
+        Check(p.SecretZone.IsFull && overflow.Zone == p.DeckZone
+            && !entries.Any(e => e.HasShowEntity && e.ShowEntity.Entity == overflow.Id
+                || e.HasTagChange && e.TagChange.Entity == overflow.Id && e.TagChange.Tag == (int)GameTag.ZONE),
+            "Gelbin sends no reveal or zone movement for the overflow Aura");
+        Check(!NativeAdmission.ValidatePackets(f.Packets.Select(packet => packet.List)).Any(fault => fault.Rule == "R7"),
+            "Gelbin moves deck Auras outside the predicted PLAY list");
+    }
+
     [GroupProof("native-b14-f2-paladin-auras", ProofKind.Native)]
     private static void NativeB14F2PaladinAuras()
     {
@@ -69,6 +99,8 @@ internal static partial class PoweredUpGlowTests
         Check(aura.Zone == f.Player.GraveyardZone && f.Entries.Any(e => e.HasTagChange && e.TagChange.Entity == aura.Id
             && e.TagChange.Tag == (int)GameTag.ZONE && e.TagChange.Value == (int)SabberStoneCore.Enums.Zone.GRAVEYARD),
             "expired objective actor moves to native graveyard");
+
+        NativeGelbinSharedCapacity();
 
         var oath = new Fixture();
         oath.Process(PlayCardTask.Spell(oath.Player, oath.Draw("BE_146")));

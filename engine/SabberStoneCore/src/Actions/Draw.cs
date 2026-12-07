@@ -44,6 +44,9 @@ namespace SabberStoneCore.Actions
 
         public static Func<Controller, IPlayable, IPlayable> DrawBlock => (controller, selected) =>
         {
+            // A boss that draws nothing (Tad, Treasure Vault) draws nothing from any effect either (Coldlight Oracle), and so
+            // takes no fatigue from it.
+            if (BossRules.DrawsNothing(controller)) return null;
             if (selected != null && selected.Zone != controller.DeckZone)
                 return DrawFrom(controller, selected.Controller, selected);
             if (!PreDrawPhase(controller)) return null;
@@ -136,10 +139,11 @@ namespace SabberStoneCore.Actions
         // carries REVEALED, as in retail, so the native client shows the drawn card face up (for the opponent too) and
         // holds it there until the TOPDECK block moves it out of the hand. This is the only "leaves the hand" rule and it
         // is read once, after the draw triggers, where the card really moves: a card held in hand is never revealed.
-        // #165 merge rule: "When you draw this" minions without Summoned When Drawn (tag 3128; #165's staysInHand,
-        // e.g. Flame Leviathan, Sea Reaver) stay in hand, so that rule must live in this function, never beside it.
+        // A minion whose draw effect does not summon it resolves the effect from its hand.
         internal static bool LeavesHandWhenDrawn(Controller controller, IPlayable playable) =>
-            playable.Power?.TopdeckTask != null && (playable.Card.Id != "EDR_260t" || !controller.BoardZone.IsFull);
+            playable.Power?.TopdeckTask != null
+            && (!(playable is Minion) || playable.Card[(GameTag)3128] != 0)
+            && (playable.Card.Id != "EDR_260t" || !controller.BoardZone.IsFull);
 
         private static bool PreDrawPhase(Controller controller, bool emptySource = false)
         {

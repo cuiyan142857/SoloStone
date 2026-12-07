@@ -169,6 +169,16 @@ namespace SabberStoneCore.Model
             public IReadOnlyList<string> Races { get; }
             public IReadOnlyList<string> DependencyIds { get; }
             public IReadOnlyDictionary<int, int> Tags { get; }
+            internal Member(Card card)
+            {
+                CardId = card.Id; DbfId = card.AssetId; Scope = "Classic"; Set = "VANILLA";
+                Type = card.Type.ToString(); Cost = card.Cost; Attack = card.ATK; Health = card.Health;
+                Rarity = card.Rarity.ToString(); SpellSchool = "NONE";
+                Classes = Array.AsReadOnly(new[] { card.Class.ToString() });
+                Races = Array.AsReadOnly(card.Races.Select(r => r.ToString()).ToArray());
+                Tags = new ReadOnlyDictionary<int, int>(card.Tags.ToDictionary(pair => (int)pair.Key, pair => pair.Value));
+                DependencyIds = Array.Empty<string>();
+            }
             internal Member(XElement row)
             {
                 DbfId = Number(row, "dbfId", 1); CardId = Required(row, "cardId");

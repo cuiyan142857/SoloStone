@@ -14,9 +14,11 @@ internal static class Core2026Proof
     private static readonly List<string> Failures = new();
     // The client export's rows, or null without it (ClientExport). Read at each use, never kept from an earlier proof.
     private static IReadOnlyDictionary<string, JsonElement> Definitions => ClientExport.TryCards();
+    internal static Action<string> AssertionPassed;
     internal static void Check(bool condition, string message)
     {
         if (!condition) throw new Exception(message);
+        AssertionPassed?.Invoke(message);
     }
     internal static IPlayable Add(Controller player, string id) => Generic.DrawCard(player, Cards.FromId(id));
     internal static Minion Summon(Controller player, string id)

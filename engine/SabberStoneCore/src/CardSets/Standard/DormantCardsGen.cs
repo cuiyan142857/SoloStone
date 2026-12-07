@@ -19,7 +19,12 @@ namespace SabberStoneCore.CardSets.Standard
                 {
                     TriggerSource = TriggerSource.FRIENDLY,
                     SingleTask = new CustomTask((game, controller, source, target, stack) =>
-                        ((Minion)((Enchantment)source).Target).Awaken())
+                    {
+                        // The unified Dormant rule (#289): the helper's parent sleeps through DormantRules, so
+                        // the wake must retire that state (helpers, private tags) rather than only clear tags.
+                        if (source is Enchantment helper && helper.Target is Minion parent)
+                            SabberStoneCore.Actions.DormantRules.Awaken(parent);
+                    })
                 }
             }));
         }

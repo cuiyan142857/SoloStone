@@ -204,6 +204,12 @@ internal static class LocalLadderMilestones
     // Player-facing milestone name ("Gold", "Gold 5", "Legend #1"); unknown ids are returned unchanged.
     internal static string DisplayName(string milestoneId)
     {
+        if (milestoneId?.StartsWith("classic-", StringComparison.Ordinal) == true) {
+            if (milestoneId == "classic-legend") return "Classic Legend";
+            var floor = MilestoneCatalog.V1.Milestones.FirstOrDefault(m => m.Kind == "StarIndex" &&
+                "classic-" + m.Threshold.ToString(System.Globalization.CultureInfo.InvariantCulture) == milestoneId);
+            if (floor != null) return "Classic " + DisplayName(floor.Id);
+        }
         switch (milestoneId)
         {
             case "legend": return "Legend";

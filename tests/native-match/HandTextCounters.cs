@@ -36,7 +36,7 @@ internal static partial class Program
 
     private static void FormattedTextDefaultsReachFirstReveal()
     {
-        using var file = System.IO.File.OpenRead("data/carddb/37.0.0.254477/cards.json.gz");
+        using var file = System.IO.File.OpenRead(ClientTestInputs.CardDatabase);
         using var gzip = new System.IO.Compression.GZipStream(file, System.IO.Compression.CompressionMode.Decompress);
         using var export = System.Text.Json.JsonDocument.Parse(gzip);
         var capture = new Capture();

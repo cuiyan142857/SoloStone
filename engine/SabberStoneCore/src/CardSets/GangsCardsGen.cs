@@ -572,7 +572,7 @@ namespace SabberStoneCore.CardSets
 				Trigger = new Trigger(TriggerType.AFTER_PLAY_MINION)
 				{
 					SingleTask = ComplexTask.Create(
-						new ConditionTask(EntityType.EVENT_SOURCE, SelfCondition.IsInZone(Zone.PLAY), SelfCondition.IsNotDead, SelfCondition.IsNotUntouchable),
+						new ConditionTask(EntityType.EVENT_SOURCE, SelfCondition.IsStillInPlay),
 						new FlagTask(true, ComplexTask.Secret(
 						new TransformTask("CFM_621_m5", EntityType.EVENT_SOURCE))))
 				}
@@ -2121,7 +2121,7 @@ namespace SabberStoneCore.CardSets
 			// --------------------------------------------------------
 			cards.Add("CFM_652", new CardDef(new Power
 			{
-				Aura = new AdaptiveCostEffect(p => p.Controller.Opponent.BoardZone.Count > 2 ? 2 : 0)
+				Aura = new AdaptiveCostEffect(p => p.Controller.Opponent.BoardZone.CountExceptUntouchables > 2 ? 2 : 0)
 			}));
 
 			// --------------------------------------- MINION - NEUTRAL
@@ -3744,7 +3744,7 @@ namespace SabberStoneCore.CardSets
 			cards.Add("CFM_621t37", new CardDef(new Power
 			{
 				PowerTask = ComplexTask.SummonRandomMinionThatDied()
-			}));
+			}) { Configure = card => card.ConsumesHistory = true });
 
 			// ---------------------------------------- SPELL - NEUTRAL
 			// [CFM_621t38] Ichor of Undeath (*) - COST:5
@@ -3758,7 +3758,7 @@ namespace SabberStoneCore.CardSets
 			cards.Add("CFM_621t38", new CardDef(new Power
 			{
 				PowerTask = ComplexTask.SummonRandomMinionThatDied(amount: 2)
-			}));
+			}) { Configure = card => card.ConsumesHistory = true });
 
 			// ---------------------------------------- SPELL - NEUTRAL
 			// [CFM_621t39] Ichor of Undeath (*) - COST:10
@@ -3772,7 +3772,7 @@ namespace SabberStoneCore.CardSets
 			cards.Add("CFM_621t39", new CardDef(new Power
 			{
 				PowerTask = ComplexTask.SummonRandomMinionThatDied(amount: 3)
-			}));
+			}) { Configure = card => card.ConsumesHistory = true });
 
 			// ---------------------------------------- SPELL - NEUTRAL
 			// [CFM_621t4] Felbloom (*) - COST:1

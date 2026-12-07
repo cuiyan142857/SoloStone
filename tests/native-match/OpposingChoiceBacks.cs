@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
+using HarmonyLib;
 using PegasusGame;
 using SabberStoneCore.Actions;
 using SabberStoneCore.Enums;
@@ -88,6 +90,93 @@ internal static partial class Program
         OpposingMulliganWaitsForReceipt(hooked: true);
         OpposingMulliganWaitsForReceipt(hooked: false);
         OpposingRewindChoiceActors();
+        RubySanctumLocalTimeout();
+    }
+
+    private static void RubySanctumLocalTimeout()
+    {
+        var (capture, match) = OpposingChoiceMatch();
+        var game = match.Game;
+        var bot = game.Player2;
+        bot.Hero.Card = Cards.FromId("HERO_09");
+        ImbueRules.Imbue(bot, bot.Hero);
+        var location = Generic.DrawCard(bot, Cards.FromId("CATA_301"));
+        var boar = Generic.DrawCard(bot, Cards.FromId("AT_005t"));
+        void Act(PlayerTask task) { InvokeProcess(match, task); FlushFieldHistory(match); }
+        FlushFieldHistory(match);
+        Act(PlayCardTask.Any(bot, location));
+        Act(PlayCardTask.Any(bot, boar));
+        Act(bot.Options().OfType<ActivateLocationTask>().Single(t => t.Source == location));
+        Act(MinionAttackTask.Any(bot, (SabberStoneCore.Model.Entities.Minion)boar, game.Player1.Hero));
+        Check(bot.AppliedEnchantments.Any(e => e.Card.Id == "CATA_301e") && game.Player1.Hero.Damage > 0,
+            "Ruby grants Lifebind and the next Boar attack finishes");
+
+        double now = 0;
+        match.NpcClock = () => now;
+        match.NativeOpposingChoiceRevealed = _ => false;
+        match.NativeNpcPowerIdle = () => false;
+        var client = new ClientChoiceQueue();
+        client.LoadScene();
+        int cursor = client.Deliver(capture, 0);
+        match.NativeOpposingChoiceReceived = id => client.Mapped(bot.PlayerId) == id;
+        Act(HeroPowerTask.Any(bot));
+        cursor = client.Deliver(capture, cursor);
+        int choiceId = match.OpposingChoiceId;
+        var pick = ChooseTask.Pick(bot, bot.Choice.Choices[0]);
+        var action = BotAction.From(pick);
+        Check(choiceId >= 0 && client.Mapped(bot.PlayerId) == choiceId && match.OpposingChoiceHold(action) > 0,
+            "Blessing of the Moon is received while card backs wait");
+
+        now = global::OpposingChoicePacing.WaitCapMilliseconds;
+        Check(match.OpposingChoiceHold(action) == 0, "opposing choice releases at its existing cap");
+        Act(pick);
+        client.Deliver(capture, cursor);
+        client.EndFrame();
+        Check(client.Mapped(bot.PlayerId) == -1 && client.QueuedCount == 0 && bot.Choice == null,
+            "the original choice receives its acknowledgement");
+        Act(EndTurnTask.Any(bot));
+        Check(!bot.AppliedEnchantments.Any(e => e.Card.Id == "CATA_301e"), "unused Lifebind expires");
+
+        var flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        typeof(NativeMatch).GetMethod("DriveUntilHumanInput", flags).Invoke(match, null);
+        var options = capture.Last<AllOptions>(14);
+        int end = options.Options.FindIndex(o => o.Type_ == PegasusGame.Option.Type.END_TURN);
+        int humanTurn = game.Turn;
+        Check(end >= 0 && game.CurrentPlayer == game.Player1, "next human turn publishes playable options");
+
+        var turnRow = capture.HistorySnapshots(cursor).SelectMany(packet => packet.List)
+            .Last(row => row.HasTagChange && row.TagChange.Tag == (int)GameTag.TURN).TagChange;
+        Check(ClientBridge.ConsumeTurnAfterReconnect(match, turnRow) == humanTurn,
+            "installed timeout prefix unblocks the queued human turn on the same processor");
+        Check(!NativeStallClock.ShouldReleaseBigCard(0, 0, false, false, 4, true)
+            && !NativeStallClock.ShouldReleaseBigCard(15, 0, false, false, 12, true)
+            && !NativeStallClock.ShouldReleaseBigCard(30, 0, false, true, 4, true)
+            && NativeStallClock.ShouldReleaseBigCard(11, 0, false, false, 4, true),
+            "native timeout may release idle owned history after its own grace and protects fresh, long or interactive displays");
+        double since = 0;
+        Check(NativeStallClock.HoldBigCardForChoice(false, true, false, 5, ref since)
+            && NativeStallClock.HoldBigCardForChoice(false, true, false, 10, ref since)
+            && !NativeStallClock.HoldBigCardForChoice(false, true, true, 11, ref since)
+            && NativeStallClock.ShouldReleaseBigCard(11 - since, 0, false, false, 4, true),
+            "normal opposing observations retain the same owner's age for timeout cleanup");
+        Check(NativeStallClock.HoldBigCardForChoice(true, true, true, 11, ref since) && since == 11,
+            "interactive input resets the age even at a native timeout");
+        var load = new NativeBigCardLoad();
+        var history = new object();
+        var firstEntry = new object();
+        var newerEntry = new object();
+        load.Start(history, firstEntry, "local");
+        load.Start(history, newerEntry, "local");
+        Check(!load.TryClaim(history, firstEntry, "local") && !load.TryClaim(history, newerEntry, "another match")
+            && !load.TryClaim(new object(), newerEntry, "local") && load.TryClaim(history, newerEntry, "local")
+            && !load.TryClaim(history, newerEntry, "local"),
+            "only the current history load callback can claim its own generation once");
+
+
+        match.SendOption(options.Id, end, 0, -1, 0);
+        Check(game.Turn > humanTurn, "human turn option reaches the same live match");
+        capture.SerializeAll();
+        Console.WriteLine("PASS Ruby Sanctum, Boar and Moon choice preserve native turn input through local timeout recovery");
     }
 
     // Rewind bypasses the deferred opposing-choice path. Its direct NPC answer paths still need to retire a chosen
@@ -792,5 +881,99 @@ internal static partial class Program
         foreach (var old in bot.HandZone.ToArray()) bot.SetasideZone.Add(old.Zone.Remove(old));
         FlushFieldHistory(match);
         return (capture, match);
+    }
+}
+
+// Scene services are absent in the headless suite. Install the production prefix on the fixture game state
+// and feed its processor the TURN row actually sent by the Ruby Sanctum match.
+internal static partial class ClientBridge
+{
+    private static NativeMatch match;
+    private const string matchId = "ruby-sanctum";
+    private static readonly TimeoutLog log = new();
+    private sealed class TimeoutLog { internal void LogWarning(object message) => Console.WriteLine(message); }
+    private sealed class GameMgr
+    {
+        public static GameMgr Get() => null;
+        public GameMgr GetGameSetup() => this;
+        public uint DisconnectWhenStuckSeconds => 0;
+    }
+    private sealed class HistoryManager
+    {
+        private static readonly HistoryManager instance = new();
+        public static HistoryManager Get() => instance;
+        public bool IsShowingBigCard() => false;
+        public object GetCurrentBigCard() => null;
+        internal object Pending;
+        public object GetPendingBigCardEntity() => Pending;
+    }
+    private static class NativeBigCardWatchdog
+    {
+        public static void Update(bool owns, bool choice, string id, TimeoutLog logger, bool nativeTimeout, bool opposingChoicePending)
+            => throw new InvalidOperationException("orphan history routed to big card watchdog");
+    }
+    private static class NativeBigCardLoadRecovery
+    {
+        internal static bool ReleaseOrphanedHistory(HistoryManager history, PowerProcessor processor) =>
+            NativeLocalReconnect.ReleaseOrphanedHistory(processor,
+                history.GetCurrentBigCard() != null || history.GetPendingBigCardEntity() != null);
+    }
+    private sealed class GameState
+    {
+        private readonly List<object> m_serverBlockingSpells = new(), m_serverBlockingSpellControllers = new();
+        internal float m_reconnectIfStuckTimer;
+        private readonly PowerProcessor processor = new();
+        public PowerProcessor GetPowerProcessor() => processor;
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public bool ReconnectIfStuck() { NativeReconnects++; return true; }
+        internal int NativeReconnects;
+    }
+
+    internal static int ConsumeTurnAfterReconnect(NativeMatch owner, PowerHistoryTagChange turn)
+    {
+        var front = new GameState();
+        var processor = front.GetPowerProcessor();
+        var tasks = new PowerTaskList();
+        var nativeTurn = new Network.HistTagChange { Entity = turn.Entity, Tag = turn.Tag, Value = turn.Value };
+        tasks.CreateTask(nativeTurn);
+        processor.GetPowerQueue().Enqueue(tasks);
+        AccessTools.Field(typeof(PowerProcessor), "m_historyBlocking").SetValue(processor, true);
+        int? Consume() => processor.IsHistoryBlocking() || processor.GetPowerQueue().Count == 0 ? null
+            : ((Network.HistTagChange)processor.GetPowerQueue().Dequeue().GetTaskList().Single().GetPower()).Value;
+        var harmony = new Harmony("solostone.tests.ruby-sanctum");
+        try
+        {
+            match = owner;
+            OwnsLiveMatch = false;
+            InstallReconnect(harmony);
+            front.m_reconnectIfStuckTimer = NativeLocalReconnect.TimeoutSeconds;
+            if (!front.ReconnectIfStuck() || front.NativeReconnects != 1
+                || front.m_reconnectIfStuckTimer != NativeLocalReconnect.TimeoutSeconds || Consume() != null)
+                throw new Exception("unowned timeout must run native reconnect and preserve history");
+
+            OwnsLiveMatch = true;
+            front.m_reconnectIfStuckTimer = NativeLocalReconnect.TimeoutSeconds - 1;
+            if (front.ReconnectIfStuck() || Consume() != null || processor.GetPowerQueue().Peek() != tasks)
+                throw new Exception("the turn escaped its history block before timeout");
+            front.m_reconnectIfStuckTimer = NativeLocalReconnect.TimeoutSeconds;
+            HistoryManager.Get().Pending = tasks;
+            if (!front.ReconnectIfStuck() || Consume() != null)
+                throw new Exception("a pending display must keep its history block at timeout");
+            HistoryManager.Get().Pending = null;
+            front.m_reconnectIfStuckTimer = NativeLocalReconnect.TimeoutSeconds;
+            if (!front.ReconnectIfStuck() || front.m_reconnectIfStuckTimer != 0 || front.NativeReconnects != 1)
+                throw new Exception("the local timeout did not rearm the stuck timer");
+            int? consumed = Consume();
+            if (!consumed.HasValue || Consume().HasValue)
+                throw new Exception("the released processor must consume the captured turn exactly once");
+            return consumed.Value;
+        }
+        finally
+        {
+            harmony.UnpatchAll(harmony.Id);
+            HistoryManager.Get().Pending = null;
+            OwnsLiveMatch = false;
+            match = null;
+        }
     }
 }

@@ -129,6 +129,9 @@ internal static partial class PoweredUpGlowTests
         {
             var stored = PayloadRules.Entries(treant, 1).Single();
             Check(treant[GameTag.TAG_SCRIPT_DATA_NUM_1] == stored.Id, "engine Treant tag 2 is its carved entity id");
+            var tags = ArchaedasWireTags(f, treant.Id);
+            tags.TryGetValue((int)GameTag.DISPLAY_CARD_ON_MOUSEOVER, out int preview);
+            Check(preview == (opponent ? 0 : stored.Card.AssetId), "only the owner gets the carved spell hover card");
             if (opponent) AssertReferenceStaysPrivate(f, treant, stored, "opposing Treant");
             else AssertReferencedBeforeShown(f, treant, stored, "Treant");
         }

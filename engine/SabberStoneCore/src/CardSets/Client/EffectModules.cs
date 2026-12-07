@@ -25,8 +25,12 @@ namespace SabberStoneCore.CardSets.Client
             Register(BuildABeast.DbfId, "ICC_828p", BuildABeast.Configure);
 
             ClassHeroes.Apply(Register);
+            Adventures.DungeonRunCards.Apply(Register);
+            Sets.Legacy.LegacyWildCards.Apply(Register);
+            Sets.Legacy.LegacyLootCards.Apply(Register);
 
             Sets.LocationCards.Apply(Register);
+            WildModules.Apply(Register);
             // Per-set registries also define the collectible stress corpus.
             void RegisterStandard(int dbfId, string id, Action<Card> configure)
             {

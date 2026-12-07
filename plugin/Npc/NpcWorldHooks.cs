@@ -22,6 +22,7 @@ public static class NpcWorldHooks
     // Seam: DeckInference. The public NPC deck population (admitted library lists) for fair deck inference, else null
     // = the CardFrequencies decks; DeckInference adds the Core starter lists to either. Read only by profiles whose
     // BrainOptions ask for the inferred reply prior.
+    public static Func<IReadOnlyList<PopulationDeck>> ClassicPopulation { get; set; }
     public static Func<IReadOnlyList<PopulationDeck>> Population { get; set; }
 
     // Seam: ArenaReplyTable. The Arena NPC decks (drafted lists) as the public population of what a drafted deck holds, else null
@@ -31,6 +32,6 @@ public static class NpcWorldHooks
     // Clears every hook (tests, shutdown).
     public static void Reset()
     {
-        ProfileForDeck = null; PlanForId = null; DecoratePilot = null; MulliganFor = null; Population = null; ArenaPopulation = null;
+        ProfileForDeck = null; PlanForId = null; DecoratePilot = null; MulliganFor = null; Population = null; ClassicPopulation = null; ArenaPopulation = null;
     }
 }

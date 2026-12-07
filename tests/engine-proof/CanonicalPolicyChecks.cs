@@ -22,6 +22,7 @@ internal static class CanonicalPolicyChecks
 
     internal static void Run()
     {
+        ChoiceReplayProof.Run();
         var random = new PolicyRandom(0);
         Assert(random.Next() == 0xe220a8397b1dcdafUL, "SplitMix64 vector 1");
         Assert(random.Next() == 0x6e789e6aa1b965f4UL, "SplitMix64 vector 2");

@@ -110,6 +110,8 @@ internal static class LocalNativeText
     {
         text = null;
         if (!staged || string.IsNullOrEmpty(cardId) || defaultVariant == null) return false;
+        // Classic plays the installed printing, so the client already has its matching localized text.
+        if (cardId.StartsWith("VAN_", StringComparison.Ordinal)) return false;
         try
         {
             // Native modular builders compose text; base templates lack parts until assembly.

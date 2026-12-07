@@ -30,7 +30,7 @@ internal static class RavenousFelfisherProof
         Play(clone, clone.Player1, "BOT_411"); Play(clone, clone.Player1, "CATA_528");
         Core2026Proof.Check(clone.IdEntityDic[late.Id].Cost == 3 && late.Cost == 5,
             "actual Electra player plus Repeat casts count separately only in clone");
-        for (int i = 0; i < 7; i++) Play(g, p, "CATA_528");
+        for (int i = 0; i < 7; i++) Play(g, p, "CATA_533"); // Flash Flood is Fel and takes no hero-zone slot.
         Core2026Proof.Check(held.Cost == 0 && held[GameTag.COST] == 0, "Fel discount floors at zero");
         PlayEntity(g, p, held);
         var minion = (Minion)held;

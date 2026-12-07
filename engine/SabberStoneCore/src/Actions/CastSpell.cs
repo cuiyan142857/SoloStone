@@ -107,7 +107,7 @@ namespace SabberStoneCore.Actions
                 if (owner.HandZone.IsFull) { spell[RetainedWaiting] = 1; owner.SetasideZone.Add(spell); }
                 else owner.HandZone.Add(spell);
             }
-            else owner.GraveyardZone.Add(spell);
+            else if (spell.Zone != owner.GraveyardZone) owner.GraveyardZone.Add(spell);
         }
 
         internal static IPlayable SpellTargetingProfile(Spell spell, int chooseOne) =>
@@ -169,9 +169,9 @@ namespace SabberStoneCore.Actions
                     RemoveFromZone(c, spell);
                 bool failedSecret = spell.IsSecret && (c.SecretZone.IsFull || c.SecretZone.HasSameCard(spell.Card));
                 bool failedQuest = spell.IsQuest && !QuestRules.CanInstall(c, spell.Card);
-                var targeting = SpellTargetingProfile(spell, chooseOne);
-                if ((automatic || repeat) && (failedSecret || failedQuest
-                    || automatic && !lockedTarget && targeting.Card.MustHaveTargetToPlay && !targeting.HasAnyValidPlayTargets))
+                var targeting = automatic || lockedTarget ? SpellTargetingProfile(spell, chooseOne) : spell;
+                if (failedSecret || failedQuest
+                    || automatic && !lockedTarget && targeting.Card.MustHaveTargetToPlay && !targeting.HasAnyValidPlayTargets)
                 {
                     OverloadBlock(c, spell, game.History);
                     // DECK/HAND exits already freeze a SHOW snapshot in that zone (Entity ZONE setter), the
@@ -183,8 +183,9 @@ namespace SabberStoneCore.Actions
                         reveal.Entity.Tags[GameTag.ZONE] = (int)Zone.GRAVEYARD;
                         game.PowerHistory.Add(reveal);
                     }
+                    bool newlyRetired = spell.Zone != c.SecretZone && spell.Zone != c.GraveyardZone;
                     if (spell.Zone != c.SecretZone) RetireResolvedSpell(c, spell);
-                    if (failedSecret && spell.Zone != c.SecretZone && game.History) game.PowerHistory.Add(PowerHistoryBuilder.ShowEntity(spell));
+                    if (failedSecret && newlyRetired && game.History) game.PowerHistory.Add(PowerHistoryBuilder.ShowEntity(spell));
                     historyCast?.Complete();
                     return;
                 }
@@ -206,12 +207,19 @@ namespace SabberStoneCore.Actions
 				    if (c == game.CurrentPlayer) spell.IsExhausted = true;
                     if (revealFromHiddenZone && game.History) game.PowerHistory.Add(PowerHistoryBuilder.ShowEntity(spell));
 			    }
+                else if (c.SecretZone.IsFull && SigilRules.IsSigil(spell))
+                {
+                    // Its spell body arms the delayed trigger. The paid play owns its eventual graveyard move.
+                    if (!IsTrackedSpellBody(game, spell) && spell.Zone != c.SecretZone) RetireResolvedSpell(c, spell);
+                }
 			    else
 			    {
-				    //spell.Power?.Trigger?.Activate(spell);
-				    if (spell.Power?.Trigger != null && spell.ActivatedTrigger == null)
-					    spell.Power.Trigger.Activate(spell);
-				    if (!AuraSpellRules.IsActive(spell) && !ObjectiveRules.IsActive(spell)) spell.Power?.Aura?.Activate(spell);
+                    // Auras and Objectives activate their listeners once installation secures a slot.
+                    if (!spell.IsAura && !ObjectiveRules.IsObjective(spell))
+                    {
+                        if (spell.ActivatedTrigger == null) spell.Power?.Trigger?.Activate(spell);
+                        spell.Power?.Aura?.Activate(spell);
+                    }
 
 				    if (spell.Power?.PowerTask is DecisionSpellTask decision && !IsTrackedSpellBody(game, spell))
                         game.TaskQueue.Execute(decision, c, spell, target,

@@ -70,11 +70,13 @@ try {
     NoPackGrantTests.Run(root);
     CraftingLedgerTests.Run(root);
     HubCosmeticsTests.Run(root, Check, Reject);
-    Check(shop.Products.Count(p => p.Kind == "Pack") == FairPackRules.PackTypes.Count && shop.Recipes.Count == library.Recipes.Count, "catalogue dimensions");
+    Check(shop.Products.Count(p => p.Kind == "Pack") == FairPackRules.PackTypes.Count
+        && shop.Recipes.Count == library.Recipes.Count(r => !r.IsClassic || FairPackRules.IsKnown(FairPackRules.Classic)), "catalogue dimensions");
     Check(!FairPackRules.IsKnown("BE") && FairPackRules.NewestSet == "ESCAPEFROM_VIOLET_HOLD", "pre-BE release meta");
     var expectedTypes = new[] { "STANDARD" }.Concat(LocalCardCatalog.PackEligibleSets);
+    if (FairPackRules.IsKnown(FairPackRules.Classic)) expectedTypes = expectedTypes.Append(FairPackRules.Classic);
     Check(FairPackRules.PackTypes.SequenceEqual(expectedTypes), "pack types come from active pool");
-    Check(FairPackRules.PackTypes.Count == 6 && FairPackRules.NewestSet == LocalCardCatalog.ActiveMetaNewestSet,
+    Check(FairPackRules.PackTypes.Count(type => type != FairPackRules.Classic) == 6 && FairPackRules.NewestSet == LocalCardCatalog.ActiveMetaNewestSet,
         "STANDARD plus five pre-BE sets and newest set agree with pool policy");
     foreach (var booster in new[] { ("STANDARD", 713), ("EMERALD_DREAM", 975), ("THE_LOST_CITY", 982),
         ("TIME_TRAVEL", 989), ("CATACLYSM", 1030), ("ESCAPEFROM_VIOLET_HOLD", 1047) })

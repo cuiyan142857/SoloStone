@@ -26,6 +26,31 @@ internal static partial class NativeUIProbe
     internal static int LastImportCards, LastImportMissing, LastImportDropped, LastImportCodeCards;
     internal static string LastImportStage = "none";
 
+    // Postfix of CollectionManagerDisplay.CanPasteShareableDeck(ShareableDeck, out string): retail rejects FT_CLASSIC codes
+    // with GLUE_COLLECTION_DECK_CLASSIC_INVALID before CreateDeckFromClipboard runs. Allow them in Collection when Classic is supported.
+    internal static void AllowClassicClipboardPaste(ShareableDeck __0, ref string __1, ref bool __result)
+    {
+        if (!active || __result || __0 == null || __0.FormatType != FormatType.FT_CLASSIC) return;
+        try
+        {
+            if (CollectionManager.Get()?.IsInEditMode() == true) return;
+            bool classicSupported = ClassicCompatibility.Enabled && LocalDecks.ClassicStarters.Count != 0;
+            bool isCollection = SceneMgr.IsInitialized() && SceneMgr.Get().GetMode() == SceneMgr.Mode.COLLECTIONMANAGER;
+            var heroClasses = new List<TAG_CLASS>();
+            DefLoader.Get()?.GetEntityDef(__0.HeroCardDbId, true)?.GetClasses(heroClasses);
+            bool heroUnlocked = heroClasses.Count > 0 && heroClasses.All(GameUtils.HasUnlockedClass);
+            if (!NativeDeckCodeImport.AllowClassicClipboardGate(classicSupported, isCollection, __0.FormatType == FormatType.FT_CLASSIC, __1,
+                GameStrings.Get("GLUE_COLLECTION_DECK_CLASSIC_INVALID"), heroUnlocked, false)) return;
+            __1 = string.Empty;
+            __result = true;
+        }
+        catch (Exception error)
+        {
+            log?.LogWarning("NATIVE_DECK_CODE classic clipboard gate failed: " + error.GetBaseException().Message);
+            __result = false;
+        }
+    }
+
     // Prefix of CollectionManagerDisplay.CreateDeckFromClipboard: decode the pasted code and plan it. A code that cannot be
     // imported is refused here, before the client creates anything.
     private static bool PlanDeckCodeImport(ShareableDeck __0)
@@ -45,7 +70,7 @@ internal static partial class NativeUIProbe
             var main = (contents.Cards ?? new List<DeckCardData>()).Select(card => (CardIdOrNull(card.Def.Asset), card.Qty)).ToList();
             var side = (contents.SideboardCards ?? new List<SideBoardCardData>())
                 .Select(card => (CardIdOrNull(card.LinkedCardDbId), CardIdOrNull(card.Def.Asset), card.Qty)).ToList();
-            var plan = NativeDeckCodeImport.Plan(hero, __0.DeckName, null, main, side);
+            var plan = NativeDeckCodeImport.Plan(hero, __0.DeckName, null, main, side, __0.FormatType == FormatType.FT_CLASSIC);
             pendingImport = new PendingImport { Plan = plan };
             importInFlight = true;
             LastImportStage = "planned";

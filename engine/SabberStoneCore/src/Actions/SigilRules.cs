@@ -9,7 +9,7 @@ namespace SabberStoneCore.Actions
     /// <summary>A Sigil waits in its owner's SECRET zone until its start-of-turn effect, as objectives do. The client shows it
     /// there (ZoneSecret and EntityBase.IsSigil), and a TRIGGER block keyed SIGIL is what PowerProcessor hands to
     /// SigilSpellController, which marks the waiting Sigil as triggered and plays its banner. Like an objective it waits in the
-    /// zone's own list (SecretZone.MoveTo), so it takes no Secret slot and no Secret count sees it.</summary>
+    /// zone's public list (SecretZone.MoveTo) and occupies one shared slot.</summary>
     public static class SigilRules
     {
         public const GameTag Sigil = (GameTag)1749;
@@ -25,6 +25,11 @@ namespace SabberStoneCore.Actions
         {
             if (IsActive(spell)) return true;
             if (!IsSigil(spell) || spell.ActivatedTrigger == null || spell.Zone != null) return false;
+            if (owner.SecretZone.IsFull)
+            {
+                spell.ActivatedTrigger.Remove();
+                return false;
+            }
             owner.SecretZone.Add(spell);
             return true;
         }

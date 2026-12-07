@@ -15,6 +15,8 @@ internal static class B14F2PaladinAurasCardsProof
         StandardSetsProof.Case("TIME_019", ManifestedTimeways);
         StandardSetsProof.Case("TIME_017", Unpinned_Tankgineer_GVG079Identity);
         StandardSetsProof.Case("TIME_009", GelbinOfTomorrow);
+        GelbinSharedCapacity();
+        GelbinWithPublicEffects();
         B14F2CoreAuraProof.Run();
         B14F2EmeraldAuraProof.Run();
         B14F2VioletAuraProof.Run();
@@ -73,6 +75,51 @@ internal static class B14F2PaladinAurasCardsProof
         var muted = (Minion)Play(g, p, id); muted.Silence(); Kill(g, muted);
         Core2026Proof.Check(p.BoardZone.Count(m => m.Card.Id == "GVG_079") == 1, "Silence removes Tankgineer Deathrattle");
         tank.Silence(); Core2026Proof.Check(!tank.HasDivineShield, "Tank shield removable");
+    }
+
+    private static void GelbinSharedCapacity()
+    {
+        foreach (string active in new[] { "CATA_480", "EX1_287", "TLC_426", "UNG_942" })
+        {
+            var g = HeroDivineShieldProof.NewGame(true); var p = g.Player1;
+            Play(g, p, active);
+            var original = new[] { "TIME_700", "TIME_700", "TIME_009t1", "TIME_009t2", "END_011", "TTN_851" }
+                .Select(id => Entity.FromCard(p, Cards.FromId(id), zone: p.DeckZone)).ToArray();
+            int casts = g.HistoryFacts.Query.Casts().Count();
+            Play(g, p, "TIME_009");
+            Core2026Proof.Check(p.SecretZone.IsFull && p.SecretZone.OccupiedSecretSlots == 5
+                && new[] { 0, 2, 3, 4 }.All(i => original[i].Zone == p.SecretZone),
+                "Gelbin takes the first distinct deck Auras that fit alongside " + active);
+            Core2026Proof.Check(original[1].Zone == p.DeckZone && original[5].Zone == p.DeckZone
+                && g.HistoryFacts.Query.Casts().Count() == casts,
+                "Gelbin leaves the duplicate and overflow originals in deck without casting them");
+            Play(g, p, "TIME_009");
+            Core2026Proof.Check(original[1].Zone == p.DeckZone && original[5].Zone == p.DeckZone,
+                "Gelbin leaves all remaining Auras in a full zone's deck");
+        }
+    }
+
+    private static void GelbinWithPublicEffects()
+    {
+        foreach (string effect in new[] { "DINO_405", "BE_873" })
+        {
+            var g = HeroDivineShieldProof.NewGame(true); var p = g.Player1;
+            var resident = Play(g, p, effect);
+            foreach (string secret in new[] { "EX1_287", "EX1_289", "EX1_295" }) Play(g, p, secret);
+            var first = Entity.FromCard(p, Cards.FromId("TIME_009t1"), zone: p.DeckZone);
+            var second = Entity.FromCard(p, Cards.FromId("TIME_009t2"), zone: p.DeckZone);
+            Play(g, p, "TIME_009");
+            Core2026Proof.Check(p.SecretZone.OccupiedSecretSlots == 5 && resident.Zone == p.SecretZone
+                && first.Zone == p.SecretZone && second.Zone == p.DeckZone,
+                "Gelbin installs one Aura alongside three Secrets and " + effect);
+
+            var blocked = (Spell)Add(p, effect);
+            p.UsedMana = 0;
+            Core2026Proof.Check(!p.Options().Any(task => task.Source == blocked), "full area excludes " + effect);
+            Generic.CastSpell(p, g, blocked, null, 0);
+            Core2026Proof.Check(blocked.Zone == p.GraveyardZone && blocked.ActivatedTrigger == null
+                && p.SecretZone.OccupiedSecretSlots == 5, "blocked effect cast leaves no listener for " + effect);
+        }
     }
 
     private static void GelbinOfTomorrow(Game g, Controller p, string id)

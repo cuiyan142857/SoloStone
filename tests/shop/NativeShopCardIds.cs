@@ -31,6 +31,7 @@ internal static class GameUtils
             if (product.Kind == "HeroSkin") cards.Add(product.HeroSkin);
             if (product.Kind == "Pet" && product.Pet != null) cards.UnionWith(shop.FormsForPet(product.Pet));
         }
+        cards.UnionWith(LocalDecks.ClassicLedger.Value.Keys);
         return cards;
     });
     private static readonly Dictionary<string, int> madeUp = new();

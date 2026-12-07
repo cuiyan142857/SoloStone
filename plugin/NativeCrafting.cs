@@ -24,8 +24,12 @@ internal static class NativeCrafting
     private static Action<object> publish;
     private static BatchCompletion batch;
     private static bool closing;
+    private static bool closingHadPending;
+    private static string closingPendingCardId;
     private static bool massCompleting, massListenersFailed;
     private static bool massRefreshErrorShown;
+    private static bool massPreviewIncomplete;
+    private static Dictionary<string, int> massPreviewed;
     private static Network.MassDisenchantResponse massResponse;
     private static bool Enabled => NativeUIProbe.Active && CraftingLedgerRegistry.Current != null;
     internal static bool PresentationBusy
@@ -49,9 +53,9 @@ internal static class NativeCrafting
         Prefix(harmony, typeof(Network), "GetMassDisenchantResponse", nameof(MassResponse));
         Prefix(harmony, typeof(CollectionManager), "OnMassDisenchantResponse", nameof(MassCompleted));
         Prefix(harmony, typeof(MassDisenchant), "UpdateContents", nameof(PreviewMass));
-        Prefix(harmony, typeof(CraftingManager), "GetCardValue", nameof(Price),
-            typeof(string), typeof(TAG_PREMIUM), typeof(CardValueDbfRecord).MakeByRefType());
-        Prefix(harmony, typeof(CraftingManager), "CanCraftCardRightNow", nameof(CanCraft));
+        var price = NativeClientApi.CraftPriceMethod;
+        harmony.Patch(price, prefix: new HarmonyMethod(typeof(NativeCrafting), price.GetParameters().Length == 4 ? nameof(PriceWithVariant) : nameof(Price)));
+        harmony.Patch(NativeClientApi.CanCraftMethod, prefix: new HarmonyMethod(typeof(NativeCrafting), nameof(CanCraft)));
         Prefix(harmony, typeof(CraftingUI), "DoCreate", nameof(BeforeCreate), typeof(bool));
         Prefix(harmony, typeof(CraftingUI), "DoDisenchant", nameof(BeforeDisenchant));
         Prefix(harmony, typeof(UpgradeToGoldenPopup), "HandleEvent", nameof(BeforeUpgradeEvent), typeof(string));
@@ -60,7 +64,8 @@ internal static class NativeCrafting
         harmony.Patch(Required(typeof(CraftingUI), "UpdateCraftingButtonsAndSoulboundText"),
             postfix: new HarmonyMethod(typeof(NativeCrafting), nameof(ShowTokenCraft)));
         Prefix(harmony, typeof(FixedRewardsMgr), "CanCraftCard", nameof(Permission));
-        Prefix(harmony, typeof(CraftingUI), "IsCraftingEventForCardActive", nameof(CraftingEvent));
+        var craftEvent = NativeClientApi.CraftEventMethod;
+        harmony.Patch(craftEvent, prefix: new HarmonyMethod(typeof(NativeCrafting), craftEvent.GetParameters().Length == 4 ? nameof(CraftingEventWithVariant) : nameof(CraftingEvent)));
         Prefix(harmony, typeof(CollectionManager), "RequestDeckContentsForDecksWithoutContentsLoaded", nameof(DeckContentsReady));
         Prefix(harmony, typeof(CollectionDeck), "SendChanges", nameof(PreserveRecipe));
         // These transports otherwise run as side effects of options, warnings and reconciliation.
@@ -74,6 +79,12 @@ internal static class NativeCrafting
             Required(typeof(CreateButton), "OnRelease"), Required(typeof(DisenchantButton), "OnRelease"),
             Required(typeof(CraftingUI), "UpdateCraftingButtonsAndSoulboundText") })
             harmony.Patch(target, transpiler: new HarmonyMethod(typeof(NativeCrafting), nameof(CraftingLogin)));
+        foreach (var target in new[] {
+            Required(typeof(CraftingManager), "SetupActor"), Required(typeof(CraftingManager), "SwitchPremiumView"),
+            Required(typeof(CraftingManager), "IsPendingTransactionForCard") })
+            harmony.Patch(target, transpiler: new HarmonyMethod(typeof(NativeCrafting), nameof(ClassicTransaction)));
+        harmony.Patch(Required(typeof(CollectibleCard), "get_DisenchantCount"),
+            postfix: new HarmonyMethod(typeof(NativeCrafting), nameof(ClassicDisenchantCount)));
         // FX uses temporary int/float currency text. Restore the long authoritative balance at unblock.
         harmony.Patch(Required(typeof(MassDisenchant), "BlockUI"),
             postfix: new HarmonyMethod(typeof(NativeCrafting), nameof(MassUnblocked)));
@@ -119,6 +130,9 @@ internal static class NativeCrafting
             && (LocalCrafting.TryGetUpgradePrice(cardId, out _)
                 || (CraftingManager.Get()?.GetPendingClientTransaction()?.CardID == cardId
                     && CraftingManager.Get().GetPendingClientTransaction().GoldenUpgradeFromNormalCount > 0)));
+
+    private static bool PriceWithVariant(string __0, TAG_PREMIUM __1, ref CardValueDbfRecord __3, ref NetCache.CardValue __result) =>
+        Price(__0, __1, ref __3, ref __result);
 
     private static bool Price(string __0, TAG_PREMIUM __1, ref CardValueDbfRecord __2, ref NetCache.CardValue __result)
     {
@@ -169,7 +183,7 @@ internal static class NativeCrafting
         if (!Enabled) return true;
         var manager = CraftingManager.Get();
         if (manager?.GetPendingClientTransaction()?.GetLastTransactionWasDisenchant() == true) return true;
-        if (manager == null || !manager.GetShownCardInfo(out EntityDef card, out TAG_PREMIUM premium)) return false;
+        if (manager == null || !manager.ShownCard(out EntityDef card, out TAG_PREMIUM premium)) return false;
         return AllowAction(__0 ? CraftDirection.Upgrade : CraftDirection.Craft, __0 ? TAG_PREMIUM.GOLDEN : premium)
             && (__0 ? AllowUpgrade(card.GetCardId()) : AllowTokenCraft(card.GetCardId(), premium));
     }
@@ -178,7 +192,7 @@ internal static class NativeCrafting
     {
         if (!Enabled || (__0 != "CODE_CREATE" && __0 != "CODE_UPGRADE")) return true;
         var manager = CraftingManager.Get();
-        if (manager == null || !manager.GetShownCardInfo(out EntityDef card, out TAG_PREMIUM premium)) return false;
+        if (manager == null || !manager.ShownCard(out EntityDef card, out TAG_PREMIUM premium)) return false;
         return AllowAction(__0 == "CODE_UPGRADE" ? CraftDirection.Upgrade : CraftDirection.Craft,
             __0 == "CODE_UPGRADE" ? TAG_PREMIUM.GOLDEN : premium)
             && (__0 == "CODE_UPGRADE" ? AllowUpgrade(card.GetCardId()) : AllowTokenCraft(card.GetCardId(), premium));
@@ -210,7 +224,7 @@ internal static class NativeCrafting
     {
         if (!Enabled) return;
         var manager = CraftingManager.Get();
-        if (manager == null || !manager.GetShownCardInfo(out EntityDef card, out TAG_PREMIUM premium) || card == null
+        if (manager == null || !manager.ShownCard(out EntityDef card, out TAG_PREMIUM premium) || card == null
             || premium != TAG_PREMIUM.NORMAL || !CraftingLedgerRegistry.Current.CraftsWithToken(card.GetCardId())) return;
         var pending = manager.GetPendingClientTransaction();
         if (pending != null && pending.CardID == card.GetCardId() && pending.NormalCreateCount > 0)
@@ -254,14 +268,14 @@ internal static class NativeCrafting
         try
         {
             var manager = CraftingManager.Get();
-            if (manager == null || !manager.GetShownCardInfo(out EntityDef card, out TAG_PREMIUM premium) || card == null)
+            if (manager == null || !manager.ShownCard(out EntityDef card, out TAG_PREMIUM premium) || card == null)
                 return "craftUpgrade=none";
             string id = card.GetCardId();
-            var golden = CollectionManager.Get()?.GetCard(id, TAG_PREMIUM.GOLDEN);
+            var golden = CollectionManager.Get()?.CollectionCard(id, TAG_PREMIUM.GOLDEN);
             return "craftUpgrade=" + id + "/" + premium + ",flag=" + manager.HasUpgradeToGoldenEnabled()
-                + ",canUpgrade=" + manager.CanUpgradeCardToGolden(id, premium, card) + ",canCraft=" + manager.CanCraftCardRightNow(card, premium)
+                + ",canUpgrade=" + manager.CanUpgradeCard(id, premium, card) + ",canCraft=" + manager.CanCraftCard(card, premium)
                 + ",goldenCraftable=" + (golden?.IsCraftable.ToString() ?? "missing")
-                + ",tariff=" + (CraftingManager.GetCardValue(id, TAG_PREMIUM.NORMAL)?.BaseUpgradeValue.ToString() ?? "none")
+                + ",tariff=" + (NativeClientApi.CraftPrice(id, TAG_PREMIUM.NORMAL)?.BaseUpgradeValue.ToString() ?? "none")
                 + ",packPending=" + CraftingLedgerRegistry.Current?.PackRevealPending + ",dust=" + NetCache.Get()?.GetArcaneDustBalance()
                 + ",button=" + CraftingManager.Get()?.m_craftingUI?.m_buttonCreate?.GetCraftingState();
         }
@@ -275,7 +289,7 @@ internal static class NativeCrafting
     internal static MiniJSON.JsonNode CraftViewState()
     {
         var manager = CraftingManager.IsInitialized ? CraftingManager.Get() : null;
-        if (manager == null || !manager.GetShownCardInfo(out EntityDef card, out TAG_PREMIUM premium) || card == null) return null;
+        if (manager == null || !manager.ShownCard(out EntityDef card, out TAG_PREMIUM premium) || card == null) return null;
         string id = card.GetCardId();
         var ui = manager.m_craftingUI;
         var pending = manager.GetPendingClientTransaction();
@@ -287,7 +301,7 @@ internal static class NativeCrafting
             { "disenchantValue", ui == null ? null : UiText(ui, true) },
             { "createState", ui?.m_buttonCreate?.GetCraftingState().ToString() },
             { "createEnabled", ui?.m_buttonCreate?.IsButtonEnabled() },
-            { "canCraft", manager.CanCraftCardRightNow(card, premium).ToString() },
+            { "canCraft", manager.CanCraftCard(card, premium).ToString() },
             { "uncommittedDust", manager.GetUnCommitedArcaneDustChanges() },
             { "pendingCreates", same ? pending.NormalCreateCount : 0 },
             { "pendingDisenchants", same ? pending.NormalDisenchantCount : 0 }
@@ -329,7 +343,7 @@ internal static class NativeCrafting
         if (!Enabled) return true;
         var manager = CraftingManager.Get();
         if (manager?.GetPendingClientTransaction()?.GetLastTransactionWasCrafting() == true) return true;
-        if (manager == null || !manager.GetShownCardInfo(out EntityDef card, out TAG_PREMIUM premium)) return false;
+        if (manager == null || !manager.ShownCard(out EntityDef card, out TAG_PREMIUM premium)) return false;
         if (!AllowAction(CraftDirection.Disenchant, premium)) return false;
         if (premium == TAG_PREMIUM.NORMAL || PremiumSaleAvailable(card.GetCardId(), premium)) return true;
         ShowError("Premium cards earned through progression cannot be disenchanted.");
@@ -341,7 +355,7 @@ internal static class NativeCrafting
         if (!Enabled) return;
         var manager = CraftingManager.Get();
         if (manager == null || manager.GetPendingClientTransaction()?.GetLastTransactionWasCrafting() == true
-            || !manager.GetShownCardInfo(out EntityDef card, out TAG_PREMIUM premium) || premium == TAG_PREMIUM.NORMAL
+            || !manager.ShownCard(out EntityDef card, out TAG_PREMIUM premium) || premium == TAG_PREMIUM.NORMAL
             || PremiumSaleAvailable(card.GetCardId(), premium)) return;
         __instance.m_buttonDisenchant.DisableButton();
         Required(typeof(CraftingUI), "SetDisenchantCostBarActive").Invoke(__instance, new object[] { false });
@@ -353,6 +367,9 @@ internal static class NativeCrafting
         __result = PresentationEligible(__0, __1);
         return false;
     }
+
+    private static bool CraftingEventWithVariant(string __0, TAG_PREMIUM __1, ref bool __3, ref bool __result) =>
+        CraftingEvent(__0, __1, ref __3, ref __result);
 
     private static bool CraftingEvent(string __0, TAG_PREMIUM __1, ref bool __2, ref bool __result)
     {
@@ -381,6 +398,38 @@ internal static class NativeCrafting
     }
 
     private static bool LoggedInForCrafting() => Enabled || Network.IsLoggedIn();
+
+    // Native rewrites Classic (VAN_*) crafting transactions onto their Legacy counterpart ID (e.g. PRO_001).
+    // In SoloStone, Classic cards are distinct entries in the local ledger: keep every pending transaction on the
+    // shown VAN_* card ID across open, premium-view switch, and pending-card lookup.
+    private static IEnumerable<CodeInstruction> ClassicTransaction(IEnumerable<CodeInstruction> instructions, MethodBase __originalMethod)
+    {
+        var code = instructions.ToList();
+        MethodInfo original = Required(typeof(GameUtils), "IsClassicCard", new[] { typeof(string) });
+        MethodInfo replacement = Required(typeof(NativeCrafting), nameof(RedirectClassicTransaction));
+        int count = 0;
+        foreach (CodeInstruction instruction in code)
+        {
+            if (!instruction.Calls(original)) continue;
+            instruction.opcode = OpCodes.Call;
+            instruction.operand = replacement;
+            count++;
+        }
+        if (count != 1) throw new InvalidOperationException("Classic crafting transaction call sites changed: " + __originalMethod + ": " + count);
+        return code;
+    }
+
+    internal static bool RedirectClassicTransaction(string cardId) => !Enabled && GameUtils.IsClassicCard(cardId);
+
+    // Native zeroes CollectibleCard.DisenchantCount for Classic (VAN_*) cards, hiding Classic Normal duplicates from
+    // Mass Disenchant. Expose Normal Classic extras to match PreviewMass and LocalCrafting.PlanMassDisenchant; keep
+    // premium, non-craftable, and pack-reveal-pending Classic rows at 0 so the dust bottle never lights up when there is nothing to sell.
+    private static void ClassicDisenchantCount(CollectibleCard __instance, ref int __result)
+    {
+        if (!Enabled || __result > 0 || __instance == null || __instance.PremiumType != TAG_PREMIUM.NORMAL) return;
+        if (!GameUtils.IsClassicCard(__instance.CardId) || !Eligible(__instance.CardId, TAG_PREMIUM.NORMAL)) return;
+        __result = __instance.IsCraftableDisenchantCount;
+    }
 
     // Offline, EntityDef.GetCardSet() is INVALID for cards whose set comes only from server event timings (Core
     // reprints such as First Flame). GameDbf has no record for it, and the native soulbound text dereferenced that null
@@ -419,7 +468,7 @@ internal static class NativeCrafting
     private static bool ShownCardIsCore()
     {
         CraftingManager manager = CraftingManager.Get();
-        return manager != null && manager.GetShownCardInfo(out EntityDef shown, out TAG_PREMIUM _)
+        return manager != null && manager.ShownCard(out EntityDef shown, out TAG_PREMIUM _)
             && LocalCardCatalog.IsCore(shown?.GetCardId());
     }
 
@@ -452,6 +501,8 @@ internal static class NativeCrafting
         // SwitchPremiumView only changes the view's quality, so make Premium the quality the batch really uses
         // (a Core card has no Normal price: a golden sale seen from the Normal view would otherwise be dropped).
         var pending = CraftingManager.Get()?.GetPendingClientTransaction();
+        closingHadPending = pending?.HasPendingTransactions() == true;
+        closingPendingCardId = closingHadPending ? pending.CardID : null;
         if (pending != null && TryReadBatch(pending, out _, out _, out TAG_PREMIUM premium)) pending.Premium = premium;
     }
 
@@ -537,13 +588,25 @@ internal static class NativeCrafting
     {
         if (!Enabled || !closing) return;
         BatchCompletion completion = batch;
+        bool hadPending = closingHadPending;
+        string pendingCardId = closingPendingCardId;
         batch = null;
         closing = false;
+        closingHadPending = false;
+        closingPendingCardId = null;
         bool refreshed = ClearPending(manager) & !closeFailed;
         if (completion == null)
         {
             RefreshDust(CraftingLedgerRegistry.Current);
-            if (closeFailed) SafeStep("close error popup", () => ShowError("Crafting could not finish. Reopen the collection and try again."));
+            if (hadPending)
+            {
+                if (!closeFailed)
+                    log.LogError("NATIVE_CRAFT pending transaction exited TellServerAboutWhatUserDid without committing: "
+                        + (pendingCardId ?? "<null>"));
+                RefreshPage();
+            }
+            if (closeFailed || hadPending)
+                SafeStep("close error popup", () => ShowError("Crafting could not finish. Reopen the collection and try again."));
             return;
         }
         bool committed = completion.Plan != null && completion.Plan.Ok;
@@ -592,7 +655,7 @@ internal static class NativeCrafting
         {
             int count = premium == TAG_PREMIUM.NORMAL ? (owned.TryGetValue(id, out int normal) ? normal : 0)
                 : NativeUIProbe.RewardProfile.OwnedCount(id, (int)premium);
-            int difference = checked(count - manager.GetNumCopiesInCollection(id, premium));
+            int difference = checked(count - manager.CollectionCopies(id, premium));
             if (difference == 0) continue;
             changes.Add(new CollectionManager.CardModification {
                 cardID = id, premium = premium, count = checked(Math.Abs(difference)), seenBefore = true,
@@ -606,7 +669,12 @@ internal static class NativeCrafting
 
     private static void SettlementDust(LocalProfile __instance)
     {
-        if (Enabled && ReferenceEquals(__instance, NativeUIProbe.RewardProfile)) RefreshDust(CraftingLedgerRegistry.Current);
+        RefreshProfileDust(__instance);
+    }
+
+    internal static void RefreshProfileDust(LocalProfile profile)
+    {
+        if (Enabled && ReferenceEquals(profile, NativeUIProbe.RewardProfile)) RefreshDust(CraftingLedgerRegistry.Current);
     }
 
     private static bool RefreshDust(ICraftingLedger ledger)
@@ -661,20 +729,48 @@ internal static class NativeCrafting
     private static void PreviewMass(MassDisenchant __instance, ref List<CollectibleCard> __0)
     {
         if (!Enabled) return;
-        var cards = (__0 ?? new List<CollectibleCard>()).Where(card => card.PremiumType == TAG_PREMIUM.NORMAL
-            && LocalCrafting.TryGetPrice(card.CardId, out _, out _)).ToList();
-        // Native counts every version; the ledger disenchants Normal extras only, so preview from the ledger:
-        // native gets copies reporting exactly those extras (nothing to sell means not listed).
-        var owned = CraftingLedgerRegistry.Current.OwnedCounts();
-        var preview = cards.Select(card => LedgerPreviewCard(card, LocalCrafting.MassExtras(owned, card.CardId)))
-            .Where(card => card.IsCraftableDisenchantCount > 0).ToList();
-        bool valid = TryMassTotals(preview.Select(card => {
+        var ledger = CraftingLedgerRegistry.Current;
+        if (ledger.PackRevealPending)
+        {
+            massPreviewIncomplete = false;
+            massPreviewed = new Dictionary<string, int>(StringComparer.Ordinal);
+            __0 = new List<CollectibleCard>();
+            SafeStep("mass preview button", () => __instance.m_disenchantButton.SetEnabled(false));
+            return;
+        }
+        var byId = (__0 ?? new List<CollectibleCard>())
+            .Where(card => card.PremiumType == TAG_PREMIUM.NORMAL)
+            .GroupBy(card => card.CardId, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
+        // Native counts every version and can omit cards whose native count lags the ledger; build the preview directly
+        // from the ledger's Normal extras so the displayed total matches CommitMassDisenchant.
+        var owned = ledger.OwnedCounts();
+        var manager = CollectionManager.Get();
+        var preview = new List<CollectibleCard>();
+        bool incomplete = false;
+        foreach (var pair in owned)
+        {
+            if (!LocalCrafting.TryGetPrice(pair.Key, out _, out _)) continue;
+            int extras = LocalCrafting.MassExtras(owned, pair.Key);
+            if (extras < 1) continue;
+            if (!byId.TryGetValue(pair.Key, out var card))
+                card = manager?.CollectionCard(pair.Key, TAG_PREMIUM.NORMAL);
+            if (card == null) { incomplete = true; break; }
+            preview.Add(LedgerPreviewCard(card, extras));
+        }
+        long amount = 0;
+        bool valid = !incomplete && TryMassTotals(preview.Select(card => {
             LocalCrafting.TryGetPrice(card.CardId, out _, out int sell);
             return new KeyValuePair<int, int>(card.IsCraftableDisenchantCount, sell);
-        }), CraftingLedgerRegistry.Current.DustBalance, out long amount);
+        }), ledger.DustBalance, out amount);
+        massPreviewIncomplete = incomplete;
+        massPreviewed = valid && amount > 0
+            ? preview.ToDictionary(card => card.CardId, card => card.IsCraftableDisenchantCount, StringComparer.Ordinal)
+            : new Dictionary<string, int>(StringComparer.Ordinal);
         // Empty input resets the native bars and total without running its unchecked int arithmetic.
         __0 = valid ? preview : new List<CollectibleCard>();
-        if (!valid) log.LogWarning("NATIVE_CRAFT mass preview exceeds the native display limit.");
+        if (incomplete) log.LogWarning("NATIVE_CRAFT mass preview missing native CollectibleCard for ledger extra.");
+        else if (!valid) log.LogWarning("NATIVE_CRAFT mass preview exceeds the native display limit.");
         if (!valid || amount == 0) SafeStep("mass preview button", () => __instance.m_disenchantButton.SetEnabled(false));
     }
 
@@ -689,7 +785,7 @@ internal static class NativeCrafting
     private static bool HasMassExtras()
     {
         var ledger = CraftingLedgerRegistry.Current;
-        if (ledger.PackRevealPending) return false;
+        if (ledger.PackRevealPending || massPreviewIncomplete) return false;
         var owned = ledger.OwnedCounts();
         return TryMassTotals(GameUtils.GetAllCollectibleCardIds()
             .Where(id => LocalCrafting.TryGetPrice(id, out _, out _)).Select(id => {
@@ -714,8 +810,15 @@ internal static class NativeCrafting
         {
             if (closing || CraftingManager.Get()?.GetPendingClientTransaction()?.HasPendingTransactions() == true
                 || ledger.PackRevealPending) throw new InvalidOperationException("Finish the pending card view or pack reveal first.");
+            if (massPreviewIncomplete) throw new InvalidOperationException("Mass disenchant preview is incomplete. Reopen the collection and try again.");
             var preview = ledger.PlanMassDisenchant();
             if (preview == null || !preview.Ok) throw new InvalidOperationException(preview?.Error ?? "Mass disenchant refused.");
+            if (massPreviewed != null && (preview.Cards.Count != massPreviewed.Count
+                || preview.Cards.Any(card => !massPreviewed.TryGetValue(card.CardId, out int shown) || shown != checked(-card.CountDelta))))
+            {
+                massPreviewIncomplete = true;
+                throw new InvalidOperationException("Mass disenchant preview is out of date. Reopen the collection and try again.");
+            }
             ids = preview.Cards.Select(card => card.CardId).ToArray();
             if (!TryMassTotals(preview.Cards.Select(card => {
                 LocalCrafting.TryGetPrice(card.CardId, out _, out int sell);
@@ -759,7 +862,7 @@ internal static class NativeCrafting
                 else SafeStep("mass error popup", () => ShowError(errorMessage));
             }
         }
-        finally { massResponse = null; massCompleting = false; }
+        finally { massResponse = null; massCompleting = false; if (committed) { massPreviewed = null; massPreviewIncomplete = false; } }
         return false;
     }
 

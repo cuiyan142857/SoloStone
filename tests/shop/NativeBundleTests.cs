@@ -142,16 +142,20 @@ partial class NativeBundleHarness
         check(offered.All(p => NativeShopDecks.PageVariant(p) == PageVariant(p)),
             "page variants are exactly the offered Recipes whose Deck is offered, for every class");
         var tabs = sections.Where(s => s.Attributes.ContainsKey("tab_id")).ToArray();
-        check(tabs.Select(s => s.InternalName).SequenceEqual(new[] { "cards", "decks_1", "decks_2", "skins", "themes" })
-            && tabs.Select(s => s.Label).SequenceEqual(new[] { "Cards", "Decks I", "Decks II", "Skins", "Themes" }),
-            "five owner categories in order");
-        check(tabs.Select(s => int.Parse(s.Attributes["tab_order"])).SequenceEqual(Enumerable.Range(0, 5)), "category order attributes");
-        check(tabs.Select(s => s.Attributes["tab_icon"]).SequenceEqual(new[] { "hs", "bg", "rs", "featured", "other" })
-            && tabs.Select(s => s.Attributes["tab_icon"]).Distinct().Count() == tabs.Length, "five distinct framed atlas category icons");
+        bool hasClassicDecks = offered.Any(p => (p.Kind == "Deck" || p.Kind == "Recipe") && library.Any(r => r.Id == p.RecipeId && r.IsClassic));
+        var expectedTabIds = hasClassicDecks ? new[] { "cards", "decks_1", "decks_2", "classic", "cosmetics" } : new[] { "cards", "decks_1", "decks_2", "cosmetics" };
+        var expectedTabLabels = hasClassicDecks ? new[] { "Cards", "Decks I", "Decks II", "Classic", "Cosmetics" } : new[] { "Cards", "Decks I", "Decks II", "Cosmetics" };
+        var expectedTabIcons = hasClassicDecks ? new[] { "hs", "bg", "rs", "other", "featured" } : new[] { "hs", "bg", "rs", "featured" };
+        check(tabs.Length <= 5, "fits the native five main-tab slots");
+        check(tabs.Select(s => s.InternalName).SequenceEqual(expectedTabIds)
+            && tabs.Select(s => s.Label).SequenceEqual(expectedTabLabels),
+            "owner categories in order");
+        check(tabs.Select(s => int.Parse(s.Attributes["tab_order"])).SequenceEqual(Enumerable.Range(0, expectedTabIds.Length)), "category order attributes");
+        check(tabs.Select(s => s.Attributes["tab_icon"]).SequenceEqual(expectedTabIcons), "framed atlas category icons");
         var layout = new Dictionary<string, (string Id, string Label, string Kind, string Hero)[]> {
             ["cards"] = new[] { ("packs", "Packs", "Pack", "") },
-            ["skins"] = new[] { ("hero_skins", "Hero Skins", "HeroSkin", ""), ("card_backs", "Card Backs", "CardBack", ""), ("coin_list", "Coins", "Coin", ""), ("pet_list", "Pets", "Pet", "") },
-            ["themes"] = new[] { ("board_list", "Boards", "Board", ""), ("theme_list", "Game Themes", "HubTheme", "") } };
+            ["classic"] = new[] { ("classic_decks", "Classic Decks", "Deck", "CLASSIC") },
+            ["cosmetics"] = new[] { ("hero_skins", "Hero Skins", "HeroSkin", ""), ("card_backs", "Card Backs", "CardBack", ""), ("coin_list", "Coins", "Coin", ""), ("pet_list", "Pets", "Pet", ""), ("board_list", "Boards", "Board", ""), ("theme_list", "Game Themes", "HubTheme", "") } };
         foreach (string category in new[] { NativeShopTabs.Decks1, NativeShopTabs.Decks2 })
             layout[category] = NativeShopTabs.DeckClasses.Where(c => c.Tab == category).Select(c => (c.Id, c.Label, "Deck", c.Hero)).ToArray();
         foreach (var top in tabs) {
@@ -159,7 +163,8 @@ partial class NativeBundleHarness
             var inTab = sections.Skip(start + 1).TakeWhile(s => !s.Attributes.ContainsKey("tab_id")).ToArray();
             var subs = inTab.Where(s => s.Attributes.ContainsKey("subtab_id")).ToArray();
             var want = layout[top.InternalName].Where(t => t.Hero == "" ? any(t.Kind)
-                : offered.Any(p => (p.Kind == "Deck" || p.Kind == "Recipe") && library.Any(r => r.Id == p.RecipeId && r.Hero == t.Hero))).ToArray();
+                : t.Hero == "CLASSIC" ? hasClassicDecks
+                : offered.Any(p => (p.Kind == "Deck" || p.Kind == "Recipe") && library.Any(r => r.Id == p.RecipeId && !r.IsClassic && r.Hero == t.Hero))).ToArray();
             check(subs.Select(s => s.InternalName).SequenceEqual(want.Select(t => t.Id)) && subs.Select(s => s.Label).SequenceEqual(want.Select(t => t.Label)),
                 top.InternalName + ": sub-tabs, labels and order (empty ones omitted)");
             check(subs.Select(s => int.Parse(s.Attributes["tab_order"])).SequenceEqual(Enumerable.Range(0, subs.Length)), top.InternalName + ": sub-tab order attributes");
@@ -174,8 +179,11 @@ partial class NativeBundleHarness
                     continue;
                 }
                 string hero = want[i].Hero;
-                check(rows.All(p => (p.Kind == "Deck" || p.Kind == "Recipe") && library.Single(r => r.Id == p.RecipeId).Hero == hero),
-                    subs[i].InternalName + ": only its class's decks and recipes");
+                bool classicSub = hero == "CLASSIC";
+                check(rows.All(p => (p.Kind == "Deck" || p.Kind == "Recipe") && (classicSub
+                    ? library.Single(r => r.Id == p.RecipeId).IsClassic
+                    : !library.Single(r => r.Id == p.RecipeId).IsClassic && library.Single(r => r.Id == p.RecipeId).Hero == hero)),
+                    subs[i].InternalName + ": only its matching decks and recipes");
                 // Continuation chunks read "Meta (cont.)" / "Fan favourite (cont.)"; the first chunk of a group has the plain label.
                 string Group(string label) => label.EndsWith(" (cont.)", StringComparison.Ordinal) ? label.Substring(0, label.Length - 8) : label;
                 var tags = parts.Select(s => Group(s.Label)).ToArray();
@@ -186,12 +194,12 @@ partial class NativeBundleHarness
                     subs[i].InternalName + ": Meta sections before Fan favourite sections");
                 foreach (var group in new[] { ("meta", "Meta"), ("fan", "Fan favourite") }) {
                     var chunks = parts.Where(s => Group(s.Label) == group.Item2).ToArray();
-                    string id = "local-decks-" + hero.ToLowerInvariant() + "-" + group.Item1;
+                    string id = "local-decks-" + (classicSub ? "classic" : hero.ToLowerInvariant()) + "-" + group.Item1;
                     check(chunks.Select(s => s.InternalName).SequenceEqual(chunks.Select((s, n) => id + (n == 0 ? "" : "-" + n))), "deck group section ids");
                     // Every deck section carries the native divider style, including the first (handled by the iterator patch).
                     check(chunks.All(s => s.Attributes.TryGetValue("divider_options", out var d) && d == NativeShopLayout.DeckHeaders),
                         "deck group header divider on every deck section");
-                    var expected = NativeShopDecks.ShopOrder(library.Where(r => r.Hero == hero && r.Tag == group.Item1))
+                    var expected = NativeShopDecks.ShopOrder(library.Where(r => (classicSub ? r.IsClassic : !r.IsClassic && r.Hero == hero) && r.Tag == group.Item1))
                         .SelectMany(r => Tiles(r.Id)).ToArray();
                     check(chunks.SelectMany(s => s.ProductOrder).Select(p => NativeShopPurchase.Product(p.Item1).Id).SequenceEqual(expected.Select(p => p.Id)),
                         subs[i].InternalName + ": " + group.Item2 + " ordered Deck tiles or lone Recipes");
@@ -217,7 +225,7 @@ partial class NativeBundleHarness
             string style = section.Attributes.TryGetValue("style", out var value) ? value : "default";
             int repeats = section.Attributes.TryGetValue("max_layout_count", out var count) ? int.Parse(count) : style == "default" ? 1 : 3;
             check(section.ProductOrder.Count <= (style == "standardsingle" ? 4 : 2) * repeats, "section stays within native layout capacity: " + section.InternalName);
-            if (section.InternalName != "local-packs")
+            if (!section.InternalName.StartsWith("local-packs", StringComparison.Ordinal))
                 check(section.Attributes["style"] == (section.InternalName.StartsWith("local-decks-") ? deckStyle : "standardsingle"), "native section geometry");
         }
         if (any("HeroSkin"))

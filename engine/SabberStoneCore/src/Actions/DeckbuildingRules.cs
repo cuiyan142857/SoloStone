@@ -28,6 +28,22 @@ namespace SabberStoneCore.Actions
             FormatType format, bool complete = true)
         {
             var ids = main.ToArray();
+            if (format == FormatType.FT_CLASSIC)
+            {
+                if (ids.Length > 30 || (complete && ids.Length != 30))
+                    throw new InvalidOperationException("Classic decks require 30 main-deck cards.");
+                if (sideboards != null && sideboards.Count != 0)
+                    throw new InvalidOperationException("Classic decks cannot have sideboards.");
+                foreach (var copies in ids.GroupBy(id => id, StringComparer.Ordinal))
+                {
+                    if (copies.Key == null || !copies.Key.StartsWith("VAN_", StringComparison.Ordinal))
+                        throw new InvalidOperationException("Invalid Classic card: " + copies.Key);
+                    var card = Cards.FromId(copies.Key);
+                    if (!Cards.IsFormatLegal(card, format) || copies.Count() > card.MaxAllowedInDeck)
+                        throw new InvalidOperationException("Invalid Classic deck entry: " + copies.Key);
+                }
+                return;
+            }
             foreach (var row in sideboards ?? new Dictionary<string, string[]>())
             {
                 if (!HasSideboard(row.Key) || !ids.Contains(row.Key) || row.Value == null || row.Value.Length > SlotCount(row.Key)
@@ -46,6 +62,10 @@ namespace SabberStoneCore.Actions
         internal static void Bind(Controller owner, IReadOnlyDictionary<string, string[]> sideboards, FormatType format)
         {
             Validate(owner.DeckCards.Select(c => c.Id), sideboards, format);
+            if (format == FormatType.FT_CLASSIC &&
+                (!Cards.HeroClasses.Contains(owner.BaseClass) ||
+                 owner.DeckCards.Any(card => !CardClassRules.IsAllowedInDeck(card, owner.BaseClass))))
+                throw new InvalidOperationException("Invalid class for Classic deck.");
             if (sideboards == null) return;
             foreach (var row in sideboards.OrderBy(row => row.Key, StringComparer.Ordinal))
                 foreach (string id in row.Value)

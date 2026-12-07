@@ -3,7 +3,7 @@
 // Only the members the model and these tests touch. The pinned client tag value is checked in Program.cs when a client is present.
 namespace PegasusShared
 {
-    public enum FormatType { FT_UNKNOWN, FT_WILD, FT_STANDARD }
+    public enum FormatType { FT_UNKNOWN, FT_WILD, FT_STANDARD, FT_CLASSIC }
 }
 
 public enum TAG_CLASS { INVALID, DEATHKNIGHT, DEMONHUNTER, DRUID, HUNTER, MAGE, PALADIN, PRIEST, ROGUE, SHAMAN, WARLOCK, WARRIOR }

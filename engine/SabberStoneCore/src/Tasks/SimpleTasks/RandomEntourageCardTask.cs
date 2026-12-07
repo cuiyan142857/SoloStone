@@ -37,7 +37,7 @@ namespace SabberStoneCore.Tasks.SimpleTasks
 		{
 			var playable = source as IPlayable;
 			if (playable == null) return TaskState.STOP;
-            string[] original = LegacyGenerationV1.Entourage(playable.Card);
+            string[] original = game.FormatType == Enums.FormatType.FT_CLASSIC ? playable.Card.Entourage : LegacyGenerationV1.Entourage(playable.Card);
             string[] entourage = CompanionRules.Entourage(controller, playable.Card, original);
             if (entourage.Length < 1) return TaskState.STOP;
 

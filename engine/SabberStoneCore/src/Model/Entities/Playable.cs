@@ -273,6 +273,7 @@ namespace SabberStoneCore.Model.Entities
 			_zonePosition = playable._zonePosition;
 
 			_modifiedCost = playable._modifiedCost;
+            _explicitCost = playable._explicitCost;
 			_costManager = playable._costManager?.Clone();
             _costOverlay = playable._costOverlay?.Clone();
 		}
@@ -322,9 +323,11 @@ namespace SabberStoneCore.Model.Entities
 		{
 
             using var historyActivation = Game.Facts.Activation(this,activation,source,out var historyCast);
+			if (activation == PowerActivation.POWER && Game.LegacyChoiceResolution && (source ?? this).Card.Id == "TRL_343") return;
 			if (ChooseOne)
 			{
 				if (Actions.Generic.UsesChooseBoth(this)
+				    && Card.Id != "TRL_343"	// TRL_343et1 combines all four forms
 				    && !Card.Id.Equals("EX1_165")	// OG_044a, using choose one 0 option
 				    && !Card.Id.Equals("BRM_010")	// OG_044b, using choose one 0 option
 				    && !Card.Id.Equals("AT_042")	// OG_044c, using choose one 0 option
@@ -545,17 +548,10 @@ namespace SabberStoneCore.Model.Entities
 										break;
 									}
 
-								case PlayReq.REQ_FRIENDLY_MINION_DIED_THIS_GAME:
-									{
-										if (!Controller.GraveyardZone.Any(p => p is Minion && p.ToBeDestroyed))
-										{
-											Game.Log(LogLevel.VERBOSE, BlockType.PLAY, "Playable", !Game.Logging ? "" : $"No friendly minions died this game.");
-											return false;
-										}
-										break;
-									}
-
 								// implemented in Targeting
+								case PlayReq.REQ_FRIENDLY_MINION_DIED_THIS_GAME:
+								case PlayReq.REQ_FRIENDLY_MINION_OF_RACE_DIED_THIS_TURN:
+								case PlayReq.REQ_FRIENDLY_MINIONS_OF_RACE_DIED_THIS_GAME:
 								case PlayReq.REQ_TARGET_FOR_COMBO:
 								case PlayReq.REQ_FROZEN_TARGET:
 								case PlayReq.REQ_MINION_OR_ENEMY_HERO:
@@ -663,7 +659,7 @@ namespace SabberStoneCore.Model.Entities
 		//	set { this[GameTag.SUMMONED] = value ? 1 : 0; }
 		//}
 
-		public bool IsExhausted
+		public virtual bool IsExhausted
 		{
 			get => _exhausted;
 			set

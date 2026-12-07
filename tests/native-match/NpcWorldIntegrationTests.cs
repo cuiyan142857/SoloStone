@@ -16,6 +16,50 @@ internal static class NpcWorldIntegrationTests
     // Library-only decks (golden decks also live in LocalDecks.NpcDecks and resolve without the world).
     private static bool LibraryOnly(string deckId) => !LocalDecks.NpcDecks.Any(deck => deck.Id == deckId);
 
+    internal static void ClassicQueues()
+    {
+        var world = Generate();
+        try {
+            NpcWorldRuntime.Install(world, new LadderMatchmaker(world));
+            NpcWorldRuntime.InstallClientSeams(null);
+            var classic = NpcDeckLibrary.Parse(Data("classic-decks-v1.json"));
+            NpcWorldRuntime.InstallClassic(classic);
+            Check(classic.Decks.Count == 36 && classic.Decks.GroupBy(d => d.Class).All(g => g.Count() == 4), "Classic library covers nine classes");
+            foreach (var deck in classic.Decks) {
+                var built = NpcDeckLibrary.ToLocalDeck(deck, deck.Name);
+                Check(built.IsClassic && built.Build().Count == 30 && deck.Cards.All(c => LocalDecks.IsLegalClassicCard(c.Id)),
+                    "full legal Classic list: " + deck.Id);
+                var plan = DeckPlans.ForId(deck.EffectivePlanId);
+                Check(plan?.DeckId == deck.Id && plan.MulliganRules.Count > 0, "pilot plan: " + deck.Id);
+            }
+            var ranked = NpcWorldRuntime.ClassicRanked;
+            foreach (int stars in new[] { 0, 30, 60, 90, 120, 150 }) {
+                double rating = LadderRules.RatingForIndex(stars);
+                for (int seed = 0; seed < 12; seed++) {
+                    var request = new MatchRequest(12345, seed, stars, rating, null, null);
+                    var npc = ranked.Next(request);
+                    var casual = NpcWorldRuntime.ClassicCasual.Next(new CasualRequest(12345, seed, seed, rating, null));
+                    Check(npc.Deck.IsClassic && npc.Deck.Admitted && npc.Deck.Tags.Allows(NpcWorld.BandForStarIndex(stars))
+                        && casual.Deck.IsClassic && ranked.Next(request).Deck.Id == npc.Deck.Id, "Classic queues at " + stars);
+                }
+            }
+            var pick = ranked.Next(new MatchRequest(123, 0, 120, 1500, null, null));
+            NpcWorldRuntime.Begin(pick);
+            var opponent = LocalDecks.Get(pick.Deck.Id);
+            Check(opponent.IsClassic && DeckInference.Candidates().All(d => d.Cards.All(LocalDecks.IsLegalClassicCard))
+                && CardFrequencies.For(LocalDecks.HeroClass(opponent.Hero)).All(f => LocalDecks.IsLegalClassicCard(f.CardId)),
+                "Classic candidate population and class prior");
+            var match = new NativeMatch((id, packet) => { }, LocalDecks.ClassicStarters[0].Id, opponent.Id, 112);
+            match.Start();
+            Check(match.IsClassic && ((NpcProfile)NpcProfileField.GetValue(match))?.DeckId == pick.Deck.Id, "Classic native match uses world pilot");
+            match.StopNpc();
+            NpcWorldRuntime.End();
+            Check(DeckInference.Candidates().All(d => !d.Id.StartsWith("npc-classic-", StringComparison.Ordinal))
+                && CardFrequencies.For(LocalDecks.HeroClass(opponent.Hero)).All(f => !LocalDecks.IsLegalClassicCard(f.CardId)),
+                "Standard candidate population and class prior restored");
+        } finally { NpcWorldRuntime.Uninstall(); }
+    }
+
     private static NpcWorld Generate()
     {
         NpcWorldJson.Parser = EmbeddedJson.Parse;

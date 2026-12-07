@@ -9,6 +9,7 @@ using SabberStoneCore.Model;
 public sealed partial class DeckPlanEvaluator : IStateEvaluator
 {
     public DeckPlan Plan { get; }
+    private readonly bool hasClassicOverlay;
     // AI-leap research knobs (BrainOptions); null and the identity scales reproduce the shipping evaluator exactly.
     public BrainOptions Brain { get; }
     private readonly BrainScales k;
@@ -18,6 +19,8 @@ public sealed partial class DeckPlanEvaluator : IStateEvaluator
     public DeckPlanEvaluator(DeckPlan plan, BrainOptions brain = null)
     {
         Plan = plan ?? throw new ArgumentNullException(nameof(plan)); Brain = brain;
+        hasClassicOverlay = plan.DeckId == DeckPlans.Miracle || plan.DeckId == DeckPlans.Savage
+            || plan.DeckId == DeckPlans.Freeze || plan.DeckId == DeckPlans.Handlock;
         k = brain == null ? BrainScales.Identity : new BrainScales(brain, plan.DeckId);
         ownLifeBreaks = LifeBreaks(plan.AggressionCurve.Select(p => p.OwnLifeAtMost));
         enemyLifeBreaks = LifeBreaks(plan.AggressionCurve.Select(p => p.OpponentLifeAtMost));
@@ -82,6 +85,7 @@ public sealed partial class DeckPlanEvaluator : IStateEvaluator
             + QuestAssets(own, hand, true) - QuestAssets(enemy, enemy.Hand, false)
             + (w.ActiveAura * k.Aura) * (own.Auras.Sum(c => (long)AuraTicks(c)) - enemy.Auras.Sum(c => (long)AuraTicks(c)))
             + (3 * k.Location) * (own.Locations.Sum(c => (long)c.Durability) - enemy.Locations.Sum(c => (long)c.Durability));
+        if (hasClassicOverlay) value += DeckPlans.ClassicPosition(Plan.DeckId, own, enemy, hand, secrets);
         if (RecurringValue) value += RecurringTerm(own, enemy, turn, life, otherLife);
         if (TriggerValue) value += TriggerTerm(own, enemy);
         if (OwnDeckValue) value += DeckTerm(own, true, turn, life, otherLife) - DeckTerm(enemy, false, turn, life, otherLife);

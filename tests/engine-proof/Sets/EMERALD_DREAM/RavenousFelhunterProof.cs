@@ -20,7 +20,8 @@ internal static class RavenousFelhunterProof
             var g = original.CloneExact(history: true); var p = g.Player1;
             var dead = Summon(p, eligible);
             Generic.AddEnchantmentBlock(g, Cards.FromId("CS2_009e"), p.Hero, dead);
-            dead.Silence(); Kill(g, dead);
+            dead.Silence();
+            Kill(g, dead);
             var location = LocationProofs.Location(p);
             var left = Summon(p, "CS2_171"); var source = PlayAt(g, p, id, 2); var right = Summon(p, "CS2_171");
             Core2026Proof.Check(source.IsRace(Race.DEMON) && source.HasDeathrattle, "printed Demon and Deathrattle");
@@ -60,7 +61,9 @@ internal static class RavenousFelhunterProof
         foreach (int spaces in new[] { 1, 2 })
         {
             var g = original.CloneExact(history: true); var p = g.Player1;
-            var dead = Summon(p, eligible); dead.Silence(); Kill(g, dead);
+            var dead = Summon(p, eligible);
+            if (!highCost) dead.Silence();
+            Kill(g, dead);
             var source = (Minion)Play(g, p, id);
             while (p.BoardZone.Count < 8 - spaces) Summon(p, "CS2_171");
             Kill(g, source);
@@ -73,13 +76,17 @@ internal static class RavenousFelhunterProof
         }
         {
             var g = original.CloneExact(history: true); var p = g.Player1;
-            var dead = Summon(p, eligible); dead.Silence(); Kill(g, dead);
+            var dead = Summon(p, eligible);
+            if (!highCost) dead.Silence();
+            Kill(g, dead);
             var source = (Minion)Play(g, p, id); source.Silence(); Kill(g, source);
             Core2026Proof.Check(p.BoardZone.Count == 0, "Silence removes source Deathrattle");
         }
         {
             var g = original.CloneExact(history: true); var p = g.Player1;
-            var dead = Summon(p, eligible); dead.Silence(); Kill(g, dead);
+            var dead = Summon(p, eligible);
+            if (!highCost) dead.Silence();
+            Kill(g, dead);
             var left = Summon(p, "CS2_171"); var source = Summon(p, id); var right = Summon(p, "CS2_171");
             left[GameTag.DORMANT] = 1;
             source.Card.Power.DeathrattleTask.Process(g, p, source, null, new TaskStack());
@@ -92,7 +99,11 @@ internal static class RavenousFelhunterProof
         {
             var g = original.CloneExact(history: true); var p = g.Player1;
             foreach (string cardId in new[] { eligible, highCost ? "FIR_778" : "EDR_485" })
-            { var dead = Summon(p, cardId); dead.Silence(); Kill(g, dead); }
+            {
+                var dead = Summon(p, cardId);
+                if (!highCost) dead.Silence();
+                Kill(g, dead);
+            }
             var source = (Minion)Play(g, p, id); var clone = g.CloneExact(history: true);
             Kill(g, source); Kill(clone, (Minion)clone.IdEntityDic[source.Id]);
             Core2026Proof.Check(p.BoardZone.Count == 2 && p.BoardZone.Select(m => m.Card.Id).Distinct().Count() == 1
