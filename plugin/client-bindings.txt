@@ -609,6 +609,7 @@ F	Assembly-CSharp	Network	CosmeticVersion	*
 F	Assembly-CSharp	Network+Bundle+CostInfo	CurrentCost	System.Int64
 F	Assembly-CSharp	Network+Bundle+CostInfo	OriginalCost	System.Int64
 F	Assembly-CSharp	Network+CardChoice	CardDef	NetCache+CardDefinition
+F	Assembly-CSharp	Network+CardChoice	PackageCardDefs	System.Collections.Generic.List`1<NetCache+CardDefinition>
 F	Assembly-CSharp	Network+UserUI	emoteInfo	Network+UserUI+EmoteInfo
 F	Assembly-CSharp	Network+UserUI	mouseInfo	Network+UserUI+MouseInfo
 F	Assembly-CSharp	Network+UserUI	playerId	System.Nullable`1<System.Int32>

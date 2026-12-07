@@ -15,6 +15,9 @@ public static class NpcWorldRuntime
     public static CasualMatchmaker Casual { get; private set; }
     // Arena (#6) opponents: drafted decks met by run record; null when no Arena catalog loaded (Arena matches then refuse to start).
     public static ArenaMatchmaker Arena { get; private set; }
+    public static ArenaMatchmaker BlackEmpireArena { get; private set; }
+    public static ArenaMatchmaker ArenaFor(bool blackEmpire) => blackEmpire ? BlackEmpireArena : Arena;
+    private static Func<IReadOnlyList<PopulationDeck>> arenaPopulation, blackEmpireArenaPopulation;
     public const string ArenaReason = "arena";
 
     private static readonly object planGate = new object();
@@ -39,7 +42,7 @@ public static class NpcWorldRuntime
         if (world == null) throw new ArgumentNullException(nameof(world));
         if (matchmaker == null) throw new ArgumentNullException(nameof(matchmaker));
         ClearClassic();
-        World = world; Matchmaker = matchmaker; Active = null; Casual = null; Arena = null;
+        World = world; Matchmaker = matchmaker; Active = null; Casual = null; Arena = null; BlackEmpireArena = null; arenaPopulation = blackEmpireArenaPopulation = null;
         Legend = (matchmaker as LadderMatchmaker)?.Legend ?? new NpcLegendField(world);
         lock (planGate) plans.Clear();
         deckResolver = world.Catalogs.Decks.LocalDeckResolver(NameForDeck, true, IsReferencedDeck);
@@ -65,14 +68,17 @@ public static class NpcWorldRuntime
     }
 
     // The Arena catalog's decks must already be in World.Catalogs.Decks (ArenaDeckCatalog.MergeInto), like Casual's.
-    public static void InstallArena(ArenaDeckCatalog catalog)
+    public static void InstallArena(ArenaDeckCatalog catalog, bool blackEmpire = false)
     {
         if (World == null) throw new InvalidOperationException("NpcWorldRuntime.Install must run first.");
         if (catalog == null) throw new ArgumentNullException(nameof(catalog));
         var missing = catalog.Decks.FirstOrDefault(d => !ReferenceEquals(World.Catalogs.Decks.Find(d.Id), d));
         if (missing != null) throw new InvalidOperationException("Arena deck not merged into the world library: " + missing.Id);
-        Arena = new ArenaMatchmaker(World, catalog);
-        var population = catalog.Library.ArenaPopulation(); NpcWorldHooks.ArenaPopulation = () => population;
+        var matchmaker = new ArenaMatchmaker(World, catalog);
+        var population = catalog.Library.ArenaPopulation();
+        if (blackEmpire) { BlackEmpireArena = matchmaker; blackEmpireArenaPopulation = () => population; }
+        else { Arena = matchmaker; arenaPopulation = () => population; }
+        NpcWorldHooks.ArenaPopulation = arenaPopulation;
     }
 
     public static void InstallClassic(NpcDeckLibrary library)
@@ -130,7 +136,7 @@ public static class NpcWorldRuntime
             clientSeams = false;
         }
         PendingNpcForDeck = null; DecorationLog = null; DifficultyLog = null; difficultyLogged = null;
-        World = null; Matchmaker = null; Legend = null; Active = null; Casual = null; Arena = null; deckResolver = null;
+        World = null; Matchmaker = null; Legend = null; Active = null; Casual = null; Arena = null; BlackEmpireArena = null; arenaPopulation = blackEmpireArenaPopulation = null; deckResolver = null;
         lock (planGate) plans.Clear();
     }
 
@@ -149,7 +155,7 @@ public static class NpcWorldRuntime
     // library deck resolves through LocalDecks.Get and builds exactly as the native side will use it. Any failure
     // uninstalls everything, so ladder play keeps LocalDecks.NextOpponent and playtests keep the golden ids.
     public static bool TryInstallClient(Func<NpcWorld> generate, Func<string, string> pendingNpcForDeck, Action<string> log,
-        CasualDeckCatalog casual = null, ArenaDeckCatalog arena = null)
+        CasualDeckCatalog casual = null, ArenaDeckCatalog arena = null, ArenaDeckCatalog blackEmpire = null)
     {
         try
         {
@@ -166,6 +172,7 @@ public static class NpcWorldRuntime
             LocalDecks.Get(sample.Id).Build();
             if (casual != null) TryInstallCasual(casual, log);
             if (arena != null) TryInstallArena(arena, log);
+            if (blackEmpire != null) TryInstallArena(blackEmpire, log, true);
             Say(log, "npc-world installed: " + Summary());
             return true;
         }
@@ -194,7 +201,7 @@ public static class NpcWorldRuntime
 
     // A broken Arena catalog never blocks ranked or Casual play: a deck that collided or does not build is dropped alone; with too
     // few left, Arena matches are unavailable (the run itself, draft and rewards need no opponent catalog).
-    internal static void TryInstallArena(ArenaDeckCatalog arena, Action<string> log)
+    internal static void TryInstallArena(ArenaDeckCatalog arena, Action<string> log, bool blackEmpire = false)
     {
         try
         {
@@ -202,9 +209,14 @@ public static class NpcWorldRuntime
                 if (!ReferenceEquals(World.Catalogs.Decks.Find(deck.Id), deck)) { Say(log, "npc-world arena deck dropped (id taken): " + deck.Id); return false; }
                 try { NpcDeckLibrary.ToLocalDeck(deck, deck.Name).Build(); return true; }
                 catch (Exception error) { Say(log, "npc-world arena deck dropped: " + deck.Id + ": " + error.Message); return false; }
-            }));
+            }), blackEmpire);
         }
-        catch (Exception failure) { Arena = null; Say(log, "npc-world arena queue unavailable: " + failure.Message); }
+        catch (Exception failure)
+        {
+            if (blackEmpire) BlackEmpireArena = null;
+            else Arena = null;
+            Say(log, "npc-world arena queue unavailable: " + failure.Message);
+        }
     }
 
     // One boot line: NPC count, admitted decks, Legend field size (match index 0).
@@ -267,6 +279,10 @@ public static class NpcWorldRuntime
         }
         // Arena: the opponent's deck was drafted, so the NPC predicts its hand from the drafted decks, not constructed lists.
         // Only an Arena encounter (Reason "arena") gets it; every other match keeps its own prior and the same encounter object.
+        if (arenaPopulation != null || blackEmpireArenaPopulation != null)
+            NpcWorldHooks.ArenaPopulation = encounter.Reason == ArenaReason
+                && encounter.Deck?.Id.StartsWith("npc-arena-be-", StringComparison.Ordinal) == true
+                ? blackEmpireArenaPopulation : arenaPopulation;
         Active = encounter.Reason == ArenaReason && ArenaReplyTable.DeckCount() > 0 ? encounter.WithReplyPrior(ReplyPrior.Arena)
             : inferred ? encounter.WithReplyPrior(ReplyPrior.Inferred) : encounter;
         // One line per match: a start begins the same encounter twice (deck resolve, then the start itself).

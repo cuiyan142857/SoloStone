@@ -555,7 +555,7 @@ internal static partial class ClientBridge
 
     // Every native-side check that can refuse a match: run before Begin, so a refusal never leaves a Pending behind.
     internal static PreparedLocalMatch PrepareLocalMatch(string deck, string opponent, int seed, int stars, LocalDeck player = null,
-        IReadOnlyList<LocalDeckCard> premiumEntries = null)
+        IReadOnlyList<LocalDeckCard> premiumEntries = null, bool blackEmpireArena = false)
     {
         EnsureCanStart();
         // Arena (#6): the drafted deck is served by LocalDecks.ArenaDeck under its own key and has no saved-deck binding.
@@ -566,6 +566,7 @@ internal static partial class ClientBridge
         var prepared = player == null
             ? new NativeMatch(Send, deck, opponent, seed, stars)
             : new NativeMatch(Send, player, opponent, seed, stars, premiumEntries) { CosmeticDeckId = PersonalDeckId(deck) };
+        prepared.BlackEmpireArena = blackEmpireArena;
         prepared.PlainCards = NativePlainCardsOption.Enabled;
         var defs = DefLoader.Get().GetAllEntityDefs();
         log.LogInfo("LOCAL_HERO_DEFS Fireblast=" + defs.ContainsKey("HERO_08bp"));

@@ -336,7 +336,8 @@ internal static partial class NativeUIProbe
         ArenaServiceRegistry.Current = null;
 #else
         CraftingLedgerRegistry.Current = selectedProfile == null ? null : new LocalCraftingLedger(selectedProfile);
-        ArenaServiceRegistry.Current = selectedProfile == null ? null : new ArenaService(selectedProfile, () => NpcWorldRuntime.Arena != null);
+        ArenaServiceRegistry.Current = selectedProfile == null ? null : new ArenaService(selectedProfile, () => NpcWorldRuntime.BlackEmpireArena != null,
+            DraftRules.BlackEmpireVersion);
 #endif
     }
 

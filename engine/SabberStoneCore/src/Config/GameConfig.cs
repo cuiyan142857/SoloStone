@@ -232,6 +232,8 @@ namespace SabberStoneCore.Config
 		[field: NonSerialized]
 		internal OfflinePoolManifest ReplayPools { get; set; }
 
+        public bool ArenaBlackEmpirePool { get; set; }
+
 		/// <summary>
 		/// Instead of shuffling deck and drawing the top card,
 		/// players draw a card using random access to the deck.

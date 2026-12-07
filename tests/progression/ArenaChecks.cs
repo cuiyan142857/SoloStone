@@ -36,6 +36,55 @@ internal static class ArenaChecks
         }
     }
 
+    internal static void BlackEmpire(string root)
+    {
+        var rules = DraftRules.Arena(DraftRules.BlackEmpireVersion);
+        Check(rules.Pool.Any(card => card.Id == "BE_044"), "Black Empire card in Arena");
+        Check(!DraftRules.Arena().Pool.Any(card => card.Id == "BE_044"), "version 1 pool stays fixed");
+        var game = new Game(new SabberStoneCore.Config.GameConfig {
+            ArenaBlackEmpirePool = true, Player1HeroClass = CardClass.MAGE, Player2HeroClass = CardClass.MAGE,
+            Player1Deck = new List<Card> { Cards.FromId("BE_044") }, Player2Deck = new List<Card> { Cards.FromId("BE_044") }
+        });
+        game.StartGame();
+        Check(game.OfflinePools.Standard.Any(card => card.CardId == "BE_044"), "Black Empire card in match generation pool");
+        Check(!OfflinePoolPolicy.Load().IsStandard(Cards.FromId("BE_044")), "global Standard stays on Violet Hold");
+
+        string path = Path.Combine(root, "arena-black-empire.xml");
+        string[] package;
+        using (var profile = new LocalProfile(path))
+        {
+            Fund(profile);
+            var service = new ArenaService(profile, () => true, rules.Version);
+            Ok(service.Begin("black-empire"));
+            var opening = service.Choose(0, 0);
+            Ok(opening);
+            Check(opening.Offers.All(id => Cards.FromId(id).Rarity == Rarity.LEGENDARY)
+                && opening.Companions.Count == 3 && opening.Companions.All(cards => cards.Count == 3), "three legendary packages");
+            var contents = NativeArenaBoundary.NativeArena.BuildContents(opening);
+            Check(contents.Choices.Select((choice, i) => choice.PackageCardDefs.Select(card => card.Name)
+                .SequenceEqual(opening.Companions[i])).All(equal => equal), "all packages reach native preview");
+            package = new[] { opening.Offers[1] }.Concat(opening.Companions[1]).ToArray();
+        }
+        using (var profile = new LocalProfile(path))
+        {
+            var service = new ArenaService(profile, () => true, rules.Version);
+            Check(new[] { service.View().Offers[1] }.Concat(service.View().Companions[1]).SequenceEqual(package), "package survives restart");
+            var picked = service.Choose(1, 1);
+            Ok(picked);
+            Check(picked.Deck.SequenceEqual(package) && picked.Slot == 2
+                && NativeArenaBoundary.NativeArena.BuildContents(picked).Slot == 2, "one choice adds four cards and advances the native slot by one");
+            Ok(service.Choose(1, 1));
+            Check(service.View().Deck.SequenceEqual(package), "package retry does not add cards again");
+            for (int slot = 2; slot <= rules.PickCount; slot++) Ok(service.Choose(slot, slot % 3));
+            Check(service.View().Phase == ArenaPhase.Ready && service.View().Deck.Count == 30, "27 choices make 30 cards");
+        }
+        using (var profile = new LocalProfile(path))
+            Check(profile.ArenaRun?.Phase == ArenaPhase.Ready && profile.ArenaRun.Deck.Take(4).SequenceEqual(package), "completed package draft reloads");
+
+        var npc = DraftBot.Draft(17, 0.75, rules.Version);
+        Check(npc.Deck.Count == rules.DeckSize && npc.Deck.All(id => rules.Pool.Any(card => card.Id == id)), "NPC draws from the same pool");
+    }
+
     internal static void Run(string root)
     {
         Offers(); Rewards();

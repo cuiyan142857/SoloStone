@@ -66,7 +66,7 @@ internal sealed class Network
     internal static Action<int> Receive;
     internal static Network Get() => new Network();
     internal bool FakeHandleType(int id) { Receive(id); return true; }
-    internal sealed class CardChoice { internal NetCache.CardDefinition CardDef; }
+    internal sealed class CardChoice { internal NetCache.CardDefinition CardDef; internal List<NetCache.CardDefinition> PackageCardDefs; }
     internal sealed class CardUserData { internal int DbId, Count; internal TAG_PREMIUM Premium; }
     internal sealed class DeckContents { internal long Deck; internal List<CardUserData> Cards = new(); }
     internal sealed class BeginDraft
