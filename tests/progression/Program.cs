@@ -72,12 +72,13 @@ if (args.Length == 0)
     DeckInferenceOptionChecks.Run();
     PlainCardsOptionChecks.Run();
     OpponentPetsOptionChecks.Run();
+    TouchUiOptionChecks.Run();
     MasteryChecks.Run();
     CurrentV14ProgressionChecks.Run();
     // The gate runs only this no-argument path; keep the save-catalog/cheat checks in it.
     var gateCatalogRoot = Path.Combine(Path.GetTempPath(), "hs-profile-catalog-" + Guid.NewGuid());
     Directory.CreateDirectory(gateCatalogRoot);
-    try { RewardV5Checks.Run(gateCatalogRoot); MatchTimingChecks.Run(gateCatalogRoot); GrindTierChecks.Run(gateCatalogRoot); NpcDifficultyChecks.Run(gateCatalogRoot); ProfileCatalogChecks.Run(gateCatalogRoot); StartupSaveChecks.Run(gateCatalogRoot); SaveHoldChecks.Run(gateCatalogRoot); HiddenLoanerChecks.Run(gateCatalogRoot); TestLoanerGateChecks.Run(gateCatalogRoot); MassPackChecks.Run(gateCatalogRoot); DeathKnightTipChecks.Run(gateCatalogRoot); PremiumPackChecks.Run(gateCatalogRoot); DeckRecordChecks.Run(gateCatalogRoot); }
+    try { RewardV5Checks.Run(gateCatalogRoot); MatchTimingChecks.Run(gateCatalogRoot); GrindTierChecks.Run(gateCatalogRoot); NpcDifficultyChecks.Run(gateCatalogRoot); ProfileCatalogChecks.Run(gateCatalogRoot); StartupSaveChecks.Run(gateCatalogRoot); SaveHoldChecks.Run(gateCatalogRoot); HiddenLoanerChecks.Run(gateCatalogRoot); TestLoanerGateChecks.Run(gateCatalogRoot); MassPackChecks.Run(gateCatalogRoot); DeathKnightTipChecks.Run(gateCatalogRoot); PremiumPackChecks.Run(gateCatalogRoot); DeckRecordChecks.Run(gateCatalogRoot); RunProfileChecks.Run(gateCatalogRoot); }
     finally { Directory.Delete(gateCatalogRoot, true); }
     return;
 }

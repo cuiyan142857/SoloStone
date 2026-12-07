@@ -13,7 +13,7 @@ internal static class NativeCosmeticsState
     private static JsonNode Card(CollectionDeckSlot slot, CollectionManager manager, CollectionDeck deck)
     {
         var card = new JsonNode {
-            { "cardId", slot.CardID }, { "count", slot.GetCount(TAG_PREMIUM.NORMAL) },
+            { "cardId", slot.CardID }, { "count", slot.SlotCount(TAG_PREMIUM.NORMAL) },
             { "ownedCount", manager.GetOwnedCount(slot.CardID, TAG_PREMIUM.NORMAL) }
         };
         // Retail Fabled companions are non-collectible bundle slots that never reach the collection (ownedCount 0);
@@ -48,7 +48,7 @@ internal static class NativeCosmeticsState
                 DeckRule broken = null;
                 bool filtered = definition != null && ruleset != null && ruleset.Filter(definition, side, out broken);
                 rows.Add(new JsonNode { { "cardId", slot.CardID }, { "owned", slot.Owned },
-                    { "canAddAsOwned", side.CanCardBeAddedAsOwned(slot.CardID, TAG_PREMIUM.NORMAL) },
+                    { "canAddAsOwned", side.CanAddOwnedCard(slot.CardID, TAG_PREMIUM.NORMAL) },
                     { "inSubset", members != null && members.Contains(slot.CardID) },
                     { "validSlot", side.IsValidSlot(slot, false, false, true, null) },
                     { "rulesetFilter", filtered }, { "brokenRule", broken?.Type.ToString() } });
@@ -120,7 +120,7 @@ internal static class NativeCosmeticsState
         var heroes = new JsonList();
         foreach (string hero in expectedHeroes.Union(ownedHeroes).OrderBy(id => id, StringComparer.Ordinal))
         {
-            bool owned = manager.IsCardInCollection(hero, TAG_PREMIUM.NORMAL);
+            bool owned = manager.InCollection(hero, TAG_PREMIUM.NORMAL);
             heroes.Add(new JsonNode { { "cardId", hero }, { "inCollection", owned } });
             if (expectedHeroes.Contains(hero) != ownedHeroes.Contains(hero) || !owned) mismatches.Add("ownedHeroSkin:" + hero);
         }

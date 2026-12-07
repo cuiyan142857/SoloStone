@@ -2,6 +2,8 @@ using System.Reflection;
 
 namespace NativeMatchmakingBoundary;
 
+internal static class ClassicCompatibility { internal static bool Enabled => true; internal static bool Decorations => true; }
+
 internal static class MatchmakingTests
 {
     private static Type controller;
@@ -18,7 +20,7 @@ internal static class MatchmakingTests
         Check(controller != null, "native matchmaking controller missing");
         var log = new ManualLogSource();
         Call("Initialize", new Harmony(), log);
-        Check(Harmony.Patches.Count == 5, "register timing, readiness and both cancel guards");
+        Check(Harmony.Patches.Count == 6, "register timing, readiness and both cancel guards");
         // Regression (staging-1): the offline boot never runs GameMgr.OnLoggedIn, so retail's TOURNAMENT preload
         // listener is missing and nothing loads MatchingPopup3D. The controller must preload it at picker load.
         Check(GameMgr.Get().GetTransitionPopup() == null && GameMgr.Get().LoadCalls == 0, "offline boot starts with no popup");
@@ -34,8 +36,10 @@ internal static class MatchmakingTests
         SceneMgr.Get().FirePreLoad(SceneMgr.Mode.TOURNAMENT);
         Check(GameMgr.Get().LoadCalls == 1, "existing preloaded popup is reused");
         Time.realtimeSinceStartup = 10;
-        Call("Begin");
+        Call("Begin", true);
         var popup = (MatchingPopupDisplay)GameMgr.Get().GetTransitionPopup();
+        Call("ShowClassicTrim", popup);
+        Check(popup.m_classicPewter.activeSelf && !popup.m_wildVines.activeSelf, "Classic queue shows pewter trim");
         Check(GameMgr.Get().LoadCalls == 1, "Begin shows the popup preloaded at picker load");
         var cancel = popup.m_cancelButton;
         Check(Visible && popup.Shows == 1, "show native prefab once, suppress fallback overlay");
@@ -70,7 +74,7 @@ internal static class MatchmakingTests
 
         cancel.gameObject.SetActive(false); cancel.SetEnabled(true); cancel.Flip(true, true);
         Time.realtimeSinceStartup = 20;
-        Call("Begin");
+        Call("Begin", false);
         Check(cancel.gameObject.activeSelf && !cancel.IsEnabled() && cancel.FaceDown, "Begin restores the disabled face-down plate");
         Time.realtimeSinceStartup = 29;
         Call("Update");
@@ -86,33 +90,33 @@ internal static class MatchmakingTests
         Call("Update");
 
         Time.realtimeSinceStartup = 40;
-        Call("Begin");
+        Call("Begin", false);
         Time.realtimeSinceStartup = 85;
         Call("Update");
         Check(!Visible && popup.Destroyed && log.Warnings.Any(line => line.Contains("timed out")),
             "watchdog releases native blocker and logs fallback without cancelling pending match");
         Check(GameMgr.Get().QueueCalls == 0, "presentation never calls network queue or cancellation");
         GameMgr.Get().FailShow = true;
-        Call("Begin");
+        Call("Begin", false);
         Check(!Visible && log.Warnings.Any(line => line.Contains("fallback")), "prefab failure keeps old overlay");
         GameMgr.Get().FailShow = false;
         // Popup gone (destroyed by the fallback above) and no scene event since: Begin loads it just in time.
         Check(GameMgr.Get().GetTransitionPopup() == null, "fallback destroyed the popup");
         int loads = GameMgr.Get().LoadCalls;
         Time.realtimeSinceStartup = 100;
-        Call("Begin");
+        Call("Begin", false);
         Check(Visible && GameMgr.Get().LoadCalls == loads + 1 && ((MatchingPopupDisplay)GameMgr.Get().GetTransitionPopup()).Shows == 1,
             "missed preload loads the prefab before Show");
         Call("Fallback", "test reset");
         GameMgr.Get().FailLoad = true;
         int shows = GameMgr.Get().ShowCalls;
-        Call("Begin");
+        Call("Begin", false);
         Check(!Visible && GameMgr.Get().ShowCalls == shows && log.Warnings.Any(line => line.Contains("preload failed")),
             "prefab that cannot load uses fallback without calling Show");
         GameMgr.Get().FailLoad = false;
         Harmony.FailPatch = true;
         Call("Initialize", new Harmony(), log);
-        Call("Begin");
+        Call("Begin", false);
         Check(!Visible, "missing hooks use fallback rather than unsafe native Cancel");
         Harmony.FailPatch = false;
         Console.WriteLine("PASS native matchmaking: hold/readiness/reveal, reuse, cancellation guards, watchdog and load/hook fallback");
@@ -133,6 +137,7 @@ internal sealed class Harmony
 internal sealed class HarmonyMethod { internal HarmonyMethod(Type type, string name) { } }
 internal static class AccessTools
 {
+    internal static FieldInfo Field(Type type, string name) => type.GetField(name);
     internal static MethodInfo Method(Type type, string name, Type[] args = null) => args == null
         ? type.GetMethod(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static)
         : type.GetMethod(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static, null, args, null);
@@ -173,9 +178,11 @@ internal class TransitionPopup
 }
 internal class MatchingPopupDisplay : TransitionPopup
 {
+    public GameObject m_classicPewter = new(), m_wildVines = new() { activeSelf = true };
     public int Shows;
     public bool Destroyed;
     public MatchingPopupDisplay() { gameObject.OnDestroy = () => { Destroyed = true; Shown = false; }; }
+    private void ShowPopup() { }
     public void Show() { Shows++; Shown = true; gameObject.SetActive(true); }
     public void Hide() => Shown = false;
     private bool OnNavigateBack() => false;

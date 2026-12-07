@@ -19,6 +19,10 @@ public static class NpcWorldRuntime
 
     private static readonly object planGate = new object();
     private static readonly Dictionary<string, DeckPlan> plans = new Dictionary<string, DeckPlan>(StringComparer.Ordinal);
+    public static LadderMatchmaker ClassicRanked { get; private set; }
+    public static CasualMatchmaker ClassicCasual { get; private set; }
+    private static Func<string, LocalDeck> classicResolver;
+    private static Func<IReadOnlyList<PopulationDeck>> classicPopulation;
     private static Func<string, LocalDeck> deckResolver;
     private static bool clientSeams;
 
@@ -26,12 +30,15 @@ public static class NpcWorldRuntime
     // It pins that deck (served even if a later library un-admits it) and names it after the NPC while Active is unset.
     public static Func<string, string> PendingNpcForDeck { get; private set; }
 
+    internal static bool HasClassicOpponents => ClassicRanked != null && ClassicCasual != null;
+
     public static bool Installed { get { return World != null; } }
 
     public static void Install(NpcWorld world, IMatchmaker matchmaker)
     {
         if (world == null) throw new ArgumentNullException(nameof(world));
         if (matchmaker == null) throw new ArgumentNullException(nameof(matchmaker));
+        ClearClassic();
         World = world; Matchmaker = matchmaker; Active = null; Casual = null; Arena = null;
         Legend = (matchmaker as LadderMatchmaker)?.Legend ?? new NpcLegendField(world);
         lock (planGate) plans.Clear();
@@ -68,9 +75,53 @@ public static class NpcWorldRuntime
         var population = catalog.Library.ArenaPopulation(); NpcWorldHooks.ArenaPopulation = () => population;
     }
 
+    public static void InstallClassic(NpcDeckLibrary library)
+    {
+        if (World == null || library.ActiveMeta != "classic") throw new InvalidOperationException("Classic world requires a Classic library.");
+        var errors = library.Validate();
+        if (errors.Count != 0) throw new InvalidOperationException(string.Join("; ", errors));
+        foreach (var entry in library.Decks)
+        {
+            if (!entry.IsClassic || entry.Sideboards.Count != 0 || !entry.Cards.All(c => LocalDecks.IsLegalClassicCard(c.Id)))
+                throw new InvalidOperationException("Illegal Classic NPC deck: " + entry.Id);
+            NpcDeckLibrary.ToLocalDeck(entry, entry.Name).Build();
+        }
+
+        // Stable identities and ratings keep saved head-to-head and Legend numbers meaningful across formats.
+        // Each identity has a budget and competitive list in each of two classes, independent of the player's deck.
+        var classes = library.Admitted.Select(d => d.Class).Distinct().OrderBy(c => c, StringComparer.Ordinal).ToArray();
+        if (classes.Length != 9) throw new InvalidOperationException("Expected nine Classic NPC classes.");
+        var identities = World.All.Select((npc, index) => {
+            var preferred = npc.FavoriteClasses.FirstOrDefault(classes.Contains) ?? classes[index % classes.Length];
+            var second = classes[(Array.IndexOf(classes, preferred) + 1 + index % (classes.Length - 1)) % classes.Length];
+            var decks = library.Admitted.Where(d => d.Class == preferred || d.Class == second).Select(d => d.Id);
+            return new NpcIdentity(npc.Id, npc.Version, npc.DisplayName, npc.Bio, npc.Notable, npc.HomeRating,
+                npc.PersonalityId, npc.Taste, new[] { preferred, second }, decks, null, null, npc.CardBack, npc.SkillId);
+        }).ToArray();
+        var original = World.Catalogs;
+        var catalogs = new NpcWorldCatalogs(library, original.Skills, original.Personalities, identities.Where(n => n.Notable), original.Names, original.Cosmetics);
+        var world = new NpcWorld(World.WorldVersion, World.WorldSeed, catalogs, identities);
+        var ranked = new LadderMatchmaker(world);
+        var casualLibrary = new NpcDeckLibrary(library.Schema, library.LibraryVersion, library.ActiveMeta, library.Decks.Where(d => d.Admission == "casual"));
+        var casual = new CasualMatchmaker(world, new CasualDeckCatalog(casualLibrary, null), ranked.Legend);
+        var population = GoldenData.Copy(library.Decks.Select(d => new PopulationDeck(d.Id, LocalDecks.HeroClass(d.Hero), d.ExpandedCardIds()))
+            .Concat(LocalDecks.ClassicStarters.Select(d => new PopulationDeck(d.Id, LocalDecks.HeroClass(d.Hero), d.CardIds))));
+        ClassicRanked = ranked;
+        ClassicCasual = casual;
+        classicResolver = library.LocalDeckResolver(NameForDeck, true, IsReferencedDeck);
+        classicPopulation = () => population;
+    }
+
+    private static void ClearClassic()
+    {
+        ClassicRanked = null; ClassicCasual = null; classicResolver = null; classicPopulation = null;
+        NpcWorldHooks.ClassicPopulation = null;
+    }
+
     // Tests and failed boot: back to the golden-only behaviour.
     public static void Uninstall()
     {
+        ClearClassic();
         NpcWorldHooks.Reset();
         if (clientSeams)
         {
@@ -205,6 +256,7 @@ public static class NpcWorldRuntime
     public static void Begin(NpcEncounter encounter)
     {
         if (encounter == null) throw new ArgumentNullException(nameof(encounter));
+        NpcWorldHooks.ClassicPopulation = encounter.Deck?.IsClassic == true ? classicPopulation : null;
         bool inferred = InferredReplyPrior?.Invoke() == true;
         // Broken inference lists must not refuse the match: it runs the shipping prior, and NPC_REPLY_PRIOR says so.
         try { if (InferredReplyPrior != null) DeckInference.NewMatch(inferred); }
@@ -225,7 +277,7 @@ public static class NpcWorldRuntime
             + " skill=" + encounter.Skill?.Id + " planNodes=" + encounter.Profile?.Budget.PlanNodes + " rating=" + encounter.Rating.ToString("F0", System.Globalization.CultureInfo.InvariantCulture));
     }
 
-    public static void End() { Active = null; }
+    public static void End() { Active = null; NpcWorldHooks.ClassicPopulation = null; }
 
     // Legend number of a rating at the given match count; null while no world is installed.
     public static int? LegendNumber(double rating, int matchIndex) =>
@@ -253,7 +305,10 @@ public static class NpcWorldRuntime
             DeckPlan plan;
             if (plans.TryGetValue(planId, out plan)) return plan;
             NpcDeckEntry deck; bool auto = AutoDeckPlan.IsAutoPlanId(planId);
-            if (auto) deck = world.Catalogs.Decks.Find(planId.Substring(AutoDeckPlan.Prefix.Length));
+            if (auto) {
+                var id = planId.Substring(AutoDeckPlan.Prefix.Length);
+                deck = world.Catalogs.Decks.Find(id) ?? ClassicRanked?.World.Catalogs.Decks.Find(id);
+            }
             else deck = world.Catalogs.Decks.Decks.FirstOrDefault(d => d.PlanId == planId);
             if (deck == null) return null;
             plan = AutoDeckPlan.Derive(deck);
@@ -329,7 +384,7 @@ public static class NpcWorldRuntime
     public static LocalDeck DeckForId(string deckId)
     {
         var resolver = deckResolver;
-        return resolver == null || deckId == null ? null : resolver(deckId);
+        return deckId == null ? null : resolver?.Invoke(deckId) ?? classicResolver?.Invoke(deckId);
     }
 
     private static bool IsReferencedDeck(string deckId)

@@ -456,7 +456,7 @@ internal static class StandardBatchChecks
             (Id: "test-standard-extra-demonhunter", Hero: "HERO_10", Native: 900000027L, Opponent: "test-standard-batch-2-opp-rogue"),
             (Id: "test-standard-extra-rogue", Hero: "HERO_03", Native: 900000028L, Opponent: "test-standard-batch-2-priest")
         };
-        Check(LocalDecks.TestLoaners.Count == 105 && LocalDecks.TestLoaners.Where(deck => deck.Id.StartsWith("test-standard-extra-", StringComparison.Ordinal))
+        Check(LocalDecks.TestLoaners.Count(deck => !deck.IsClassic) == 105 && LocalDecks.TestLoaners.Where(deck => deck.Id.StartsWith("test-standard-extra-", StringComparison.Ordinal))
             .Select(deck => deck.Id).ToHashSet().SetEquals(extras.Select(spec => spec.Id)), "exactly six overflow loaners");
         foreach (var spec in extras)
         {

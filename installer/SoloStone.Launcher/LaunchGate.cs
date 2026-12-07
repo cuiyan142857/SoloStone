@@ -56,19 +56,27 @@ namespace SoloStone
     public static class CheckClient
     {
         // check-client with --source reads a folder for the wizard. Without it, the installed copy, which is what a staged launcher checks.
-        public static Verdict Run(string root,string source,TestedClient compiled,UpdateConfig config,IBindingCheck binding,IEnumerable<string> safetyFailures) {
+        public static Verdict Run(string root,string source,TestedClient compiled,UpdateConfig config,IBindingCheck binding,IEnumerable<string> safetyFailures,bool prepared=false) {
             var safety=(safetyFailures??new string[0]).ToList();
             string folder=source;
             if(folder==null) {
                 try { folder=InstallRecord.Load(root).Client; }
                 catch(Exception e) when(e is InvalidOperationException || e is IOException || e is UnauthorizedAccessException) { return ClientPolicy.Blocked(e is InvalidOperationException?e.Message:"The SoloStone installation could not be read.",compiled.Version); }
             }
-            try { folder=Safety.Canonical(folder); Safety.Tree(folder).Count(); }
+            try {
+                folder=Safety.Canonical(folder);
+                if(prepared) {
+                    var current=InstallRecord.Load(root);
+                    if(!Safety.Same(folder,current.Stage) || !InstallRecord.OwnsCopy(folder,current.InstallId))
+                        throw new InvalidOperationException("The prepared client copy does not carry SoloStone's marker.");
+                }
+                Safety.Tree(folder).Count();
+            }
             catch(Exception e) when(e is InvalidOperationException || e is IOException || e is UnauthorizedAccessException) { return ClientPolicy.Blocked(e is InvalidOperationException?e.Message:"That folder could not be read.",compiled.Version); }
             var facts=ClientFacts.Read(folder);
             var verdict=ClientGate.Evaluate(facts,compiled,new ManifestStore(root,config).Current(),binding,safety);
             // The player's own folder, before the Install step: setup would refuse it there, so say so now. Not for the installed copy, which is patched on purpose.
-            if(source!=null && verdict.Kind!=VerdictKind.Block) {
+            if(source!=null && !prepared && verdict.Kind!=VerdictKind.Block) {
                 string identity=ClientIdentity.SourceProblem(folder);
                 if(identity!=null) return ClientPolicy.BlockedWith(identity,compiled.Version,facts.Version);
             }
@@ -95,14 +103,20 @@ namespace SoloStone
         [DataMember(Name="journalPhase")] public string JournalPhase;
         [DataMember(Name="backups")] public string[] Backups;
         [DataMember(Name="updateNote")] public string UpdateNote;
+        [DataMember(Name="clientSourcePath")] public string ClientSourcePath;
+        [DataMember(Name="clientBackupVersion")] public string ClientBackupVersion;
+        [DataMember(Name="clientBackupBytes")] public long ClientBackupBytes;
+        [DataMember(Name="clientBackupRestorable")] public bool ClientBackupRestorable;
         // Local read only: the launcher window and agents use the same facts. No network.
         public static StatusReport Build(string root,UpdateEngine engine,TestedClient compiled,UpdateConfig config,IBindingCheck binding,IEnumerable<string> safetyFailures) {
             var report=new StatusReport { TestedVersion=compiled.Version, UpdatesConfigured=config.Configured, CheckForUpdates=Settings.Load(root).CheckForUpdates };
             try {
                 var record=InstallRecord.Load(root);
-                report.Installed=true; report.ClientPath=record.Client; report.ClientVersion=record.ClientVersion; report.ReleaseVersion=record.ReleaseVersion;
+                report.Installed=true; report.ClientPath=record.Client; report.ClientSourcePath=record.Source; report.ClientVersion=record.ClientVersion; report.ReleaseVersion=record.ReleaseVersion;
                 report.Verdict=CheckClient.Run(root,null,compiled,config,binding,safetyFailures);
                 report.TestedVersion=report.Verdict.TestedVersion??compiled.Version;
+                var clientBackup=ClientUpgrade.BackupInfo(root);
+                if(clientBackup!=null) { report.ClientBackupVersion=clientBackup.ClientVersion; report.ClientBackupBytes=clientBackup.Bytes; report.ClientBackupRestorable=clientBackup.CanRestore; }
             } catch(Exception e) when(e is InvalidOperationException || e is IOException || e is UnauthorizedAccessException) { report.InstallProblem=ReadError(e); }
             var manifest=new ManifestStore(root,config).Current();
             report.ManifestSeq=manifest?.Seq??0; report.LatestVersion=manifest?.Latest.Version;
@@ -172,7 +186,7 @@ namespace SoloStone
             bool isHeld=held!=null && SemVer.Valid(installed) && SemVer.Newer(manifest.Latest.Version,installed);
             return new UpdateStatus { State=isHeld?UpdateState.Held:UpdateState.UpToDate, Installed=installed, Latest=manifest.Latest, Message=problem };
         }
-        public UpdateResult Apply(bool acceptWarning,CancellationToken cancel,string offeredVersion=null,Action committing=null) {
+        public UpdateResult Apply(bool acceptWarning,CancellationToken cancel,string offeredVersion=null,Action committing=null,string source=null) {
             var status=Check(cancel);
             if(status.State!=UpdateState.Available) return new UpdateResult { Outcome=status.State==UpdateState.Held?UpdateOutcome.Held:UpdateOutcome.Nothing, Message=status.Message };
             var latest=status.Latest;
@@ -183,7 +197,7 @@ namespace SoloStone
                 if(!File.Exists(zip) || new FileInfo(zip).Length!=latest.Asset.Size || !Safety.Same(Hashes.FileHash(zip),latest.Asset.Sha256))
                     NewClient().Download(latest.Version,latest.Asset,zip,cancel);
                 engine.Stage(zip,latest,cancel);
-                return engine.Apply(latest,acceptWarning,cancel,committing);
+                return engine.Apply(latest,acceptWarning,cancel,committing,source);
             }
             catch(OperationCanceledException) { throw; }
             catch(Exception e) when(e is InvalidOperationException || e is IOException || e is UnauthorizedAccessException || e is System.Net.WebException || e is System.ComponentModel.Win32Exception) {

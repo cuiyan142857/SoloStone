@@ -34,6 +34,8 @@
     <Compile Include="../../plugin/BotSearch.cs" Link="BotSearch.cs" />
     <Compile Include="../../plugin/BotDriver.cs" Link="BotDriver.cs" />
     <Compile Include="../../plugin/LocalProfile.cs" Link="LocalProfile.cs" />
+    <Compile Include="../../plugin/AttackCounter.cs" Link="AttackCounter.cs" />
+    <Compile Include="../../plugin/DeckStats.cs" Link="DeckStats.cs" />
     <Compile Include="../../plugin/LocalAchievements.cs" Link="LocalAchievements.cs" />
     <Compile Include="../../plugin/LocalProfileAchievements.cs" Link="LocalProfileAchievements.cs" />
     <Compile Include="../../plugin/LocalAchievementCollector.cs" Link="LocalAchievementCollector.cs" />
@@ -93,5 +95,7 @@
     <Compile Include="../../plugin/arena/ArenaRun.cs" />
     <Compile Include="../../plugin/arena/ArenaService.cs" />
     <EmbeddedResource Include="../../data/arena/arena-rules-v1.json" LogicalName="SoloStone.Arena.arena-rules-v1.json" />
+    <!-- RunBossPilot's shipped skill tiers, for a boss met without an opponent world (DungeonRunBossAiProof.ShippedSkill). -->
+    <EmbeddedResource Include="../../data/npc/skills-v1.json" LogicalName="SoloStone.Npc.skills-v1.json" />
   </ItemGroup>
 </Project>

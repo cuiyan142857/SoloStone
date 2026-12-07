@@ -105,10 +105,10 @@ namespace SabberStoneCore.Model.RandomPools
         public static MatchRandomPool For(Game game, PoolDestination destination = PoolDestination.Other, IEntity source = null)
         {
             if (game == null) throw new ArgumentNullException(nameof(game));
-            bool legacy = game.LegacyPoolReplay || game.UnversionedRandomPoolReplay;
+            bool legacy = game.FormatType != FormatType.FT_CLASSIC && (game.LegacyPoolReplay || game.UnversionedRandomPoolReplay);
             Census?.Invoke(source?.Card?.Id, legacy);
             if (legacy) return game.FormatType == FormatType.FT_STANDARD ? LegacyStandard : LegacyWild;
-            var manifest = game.OfflinePools ?? OfflinePoolManifest.Installed;
+            var manifest = game.OfflinePools ?? (game.FormatType == FormatType.FT_CLASSIC ? OfflinePoolManifest.Classic : OfflinePoolManifest.Installed);
             var slot = PerManifest.GetValue(manifest, _ => new Slot());
             return slot.Pools.GetOrAdd((game.PoolFormat, destination), key => new MatchRandomPool(manifest, key.Item1, key.Item2));
         }

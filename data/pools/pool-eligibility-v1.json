@@ -1,5 +1,5 @@
 {
-  "dependencySourceSha256": "6cca22e8a76ecc5ccc6765a80b865ce1a67b946a5e6d84b3004111875e425410",
+  "dependencySourceSha256": "bc64aaff9a1bfd952be0da4da6ef0ace5781b897bb2562e1e8b88010020ee03e",
   "records": [
     {
       "dbfId": 51,
@@ -5058,7 +5058,7 @@
       "registrationKind": "standard-module",
       "proofKey": "B17EitherSidePlayProof.Run",
       "dependencyIds": [
-        "EX1_129"
+        "CORE_EX1_129"
       ]
     },
     {

@@ -21,12 +21,19 @@ namespace SabberStoneCore.CardSets.Client.Sets
         internal static PoolRequirement[] Pools() => new[] { new PoolRequirement("legendary-dragon",Filter(),new[] {
             "DEATHKNIGHT", "ROGUE", "SHAMAN", "WARLOCK", "WARRIOR", "DEMONHUNTER" }, destination: PoolDestination.Deck) };
         private static int Count(IPlayable source) => 1 << HeraldRules.Tier(source.Controller);
+        internal static void Refresh(Controller controller)
+        {
+            var hero = controller.Hero;
+            if (hero?.Card.Id == "CATA_190h")
+                hero.Card.UpdateHistoryDisplays(hero);
+        }
+
         [StandardCard("CATA_190h",DbfId)]
         internal static void Configure(Card card)
         {
             card.Implemented = true; card.ExcludeFromLegacyRandomPools = true;
             card.HistoryDisplay(GameTag.TAG_SCRIPT_DATA_NUM_1,Count);
-            var steps = new List<ISimpleTask> { new CustomTask((g,c,s,t,k) => { k.Number = 1 << HeraldRules.Tier(c); k.Number1 = 0; }) };
+            var steps = new List<ISimpleTask> { new CustomTask((g,c,s,t,k) => { k.Number = Count((IPlayable)s); k.Number1 = 0; }) };
             for (int i=0;i<4;i++)
             {
                 steps.Add(new DiscoverThenContinueTask((g,c,s,k) => (k.Number > 0 && g.State != State.COMPLETE ? Options : Array.Empty<string>()).Where((id,index) => (k.Number1 & (1 << index)) == 0).Select(Cards.FromId).ToArray()));

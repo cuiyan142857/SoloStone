@@ -40,7 +40,7 @@ namespace SabberStoneCore.CardSets.Client.Sets
         private static bool HasCastThisTurn(IPlayable source)
         {
             var query = source.Game.HistoryFacts.Query;
-            return query.Casts(query.ThisTurn).Any(f => f.ControllerId == source.Controller.Id && f.Outcome == HistoryCastOutcome.Completed);
+            return query.PlayerCastsThisTurn(source.Controller.Id).Any();
         }
     }
 }

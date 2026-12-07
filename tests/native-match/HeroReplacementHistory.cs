@@ -119,7 +119,6 @@ internal static partial class Program
     private static void HeroReplacementHistory(bool dump = false)
     {
         HeroSlotAcrossRoutes();
-        // The 37.0 client defines EX1_323 as a hero card; this legacy minion is only a ReplaceHeroTask packet-shape fixture, not client-playable.
         foreach (var (cardId, generated) in new[] { ("CORE_EX1_323", true), ("CORE_EX1_323", false),
             ("EX1_323", false), ("TLC_513t", false), ("CATA_190h", false), ("ICC_829", false), ("ICC_834", false) })
         {
@@ -532,11 +531,11 @@ internal static partial class Program
         Console.WriteLine("PASS hero replacement spawn-zone scopes: open hero block, swap subtree across packets, controller and adjacent move guards");
     }
 
-    private static void CheckJaraxxusSpawnZones(List<PowerHistoryData> body, int controller)
+    private static void CheckJaraxxusSpawnZones(List<PowerHistoryData> body, int controller, string powerId = "EX1_tk33")
     {
         // SetupCards uses GetZone(), not GetRealTimeZone(), before executing any queued TAG_CHANGE.
         // A null weapon zone leaves no actor; ActivateActorSpell then returns without its finished callback.
-        foreach (string cardId in new[] { "EX1_tk33", "EX1_323w" })
+        foreach (string cardId in new[] { powerId, "EX1_323w" })
         {
             var full = body.Single(row => row.HasFullEntity && row.FullEntity.Name == cardId);
             Check(SnapshotTag(full, GameTag.ZONE) == (int)SabberStoneCore.Enums.Zone.PLAY
@@ -545,7 +544,7 @@ internal static partial class Program
         }
     }
 
-    private static void CheckJaraxxusTaskList(List<PowerHistoryData> history, int power, string label)
+    private static void CheckJaraxxusTaskList(List<PowerHistoryData> history, int power, string label, string powerId = "EX1_tk33")
     {
         int depth = 0, taskList = 0, infernoList = -1, weaponList = -2;
         for (int at = power + 1; at < history.Count; at++)
@@ -558,11 +557,44 @@ internal static partial class Program
                 depth--; taskList++;
             }
             if (depth != 0 || !row.HasFullEntity) continue;
-            if (row.FullEntity.Name == "EX1_tk33") infernoList = taskList;
+            if (row.FullEntity.Name == powerId) infernoList = taskList;
             if (row.FullEntity.Name == "EX1_323w") weaponList = taskList;
         }
         Check(infernoList >= 0 && infernoList == weaponList,
             label + " has both FULL_ENTITYs in one uninterrupted POWER task list (no BLOCK_START between them)");
+    }
+
+    private static void ClassicJaraxxusHistory(bool admission = false)
+    {
+        const string cardId = "VAN_EX1_323", powerId = "VAN_EX1_tk33";
+        var capture = new Capture();
+        var match = new NativeMatch(capture.Send, "classic-warlock", "classic-warlock", 1337);
+        match.Start();
+        match.SendChoices(capture.Last<EntityChoices>(17).Id, new List<int>());
+        var owner = match.Game.Player1;
+        Check(match.IsClassic && owner == match.Game.CurrentPlayer, "Classic Jaraxxus fixture starts on the player's turn");
+        owner.BaseMana = 10;
+        owner.UsedMana = 0;
+        var source = Generic.DrawCard(owner, Cards.FromId(cardId));
+        FlushFieldHistory(match);
+        typeof(NativeMatch).GetMethod("SendHumanOptions", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(match, null);
+        var options = capture.Last<AllOptions>(14);
+        int play = options.Options.FindIndex(o => o.MainOption?.Id == match.WireReturnId(source.Id) && o.MainOption.PowerKeyword == 0);
+        Check(play >= 0, "Classic Jaraxxus has a native play option");
+        int cursor = capture.Packets.Count;
+        match.SendOption(options.Id, play, 0, -1, 1);
+        var history = History(capture, cursor);
+        int power = history.FindIndex(e => e.HasPowerStart && e.PowerStart.Type == HistoryBlock.Type.POWER
+            && e.PowerStart.Source == match.WireReturnId(source.Id));
+        Check(power >= 0, "Classic Jaraxxus opens the Blood Fury POWER block");
+        int end = history.FindIndex(power + 1, e => e.HasPowerEnd);
+        Check(end > power, "Classic Jaraxxus closes the Blood Fury POWER block");
+        CheckJaraxxusTaskList(history, power, cardId, powerId);
+        CheckJaraxxusSpawnZones(history.Skip(power + 1).Take(end - power - 1).ToList(), owner.PlayerId, powerId);
+        Check(owner.Hero.Health == 15 && owner.Hero.Weapon.Card.Id == "EX1_323w" && owner.Hero.HeroPower.Card.Id == powerId,
+            "Classic Jaraxxus installs the historical hero, weapon and power");
+        if (admission) AdmitFixture("hero-replacement", cardId, owner.PlayerId, capture.HistorySnapshots(), match.Game);
+        Console.WriteLine("PASS Classic Jaraxxus native POWER block and replacement entities");
     }
 
     private static void JaraxxusPowerCreationScopes()

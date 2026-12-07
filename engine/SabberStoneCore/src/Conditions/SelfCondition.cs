@@ -48,13 +48,13 @@ namespace SabberStoneCore.Conditions
 		public static readonly SelfCondition IsDamaged = new SelfCondition(me => me is ICharacter && ((ICharacter)me).Damage > 0);
 		public static readonly SelfCondition IsUndamaged = new SelfCondition(me => me is ICharacter && ((ICharacter)me).Damage == 0);
 
-		public static SelfCondition IsControllingRace(Race race) => new SelfCondition(me => me.Controller.BoardZone.Any(p => p.Card.IsRace(race)));
+		public static SelfCondition IsControllingRace(Race race) => new SelfCondition(me => me.Controller.BoardZone.AnyInteractable(p => p.Card.IsRace(race)));
 
 		public static readonly SelfCondition IsControllingFrozen =
-			new SelfCondition(me => me.Controller.BoardZone.Any(p => p.IsFrozen));
+			new SelfCondition(me => me.Controller.BoardZone.AnyInteractable(p => p.IsFrozen));
 		public static readonly SelfCondition IsControllingSecret = new SelfCondition(me => me.Controller.SecretZone.Count > 0);
 
-		public static readonly SelfCondition IsDragonInHand = new SelfCondition(me => me.Controller.HandZone.Any(p => p is ICharacter && ((ICharacter)p).IsRace(Race.DRAGON)));
+		public static readonly SelfCondition IsDragonInHand = new SelfCondition(me => me.Controller.DragonInHand);
 		public static readonly SelfCondition Is5PlusAtkInHand = new SelfCondition(me => me.Controller.HandZone.Any(p => p is ICharacter && ((ICharacter)p).AttackDamage >= 5));
 
 		public static readonly SelfCondition Has5PlusCostSpellInHand = new SelfCondition(me =>
@@ -79,9 +79,9 @@ namespace SabberStoneCore.Conditions
 		public static readonly SelfCondition IsTreant = new SelfCondition(me => me.Card.Name == "Treant");
 
 		public static readonly SelfCondition IsControllingTreant =
-			new SelfCondition(me => me.Controller.BoardZone.Any(m => m.Card.Name == "Treant"));
+			new SelfCondition(me => me.Controller.BoardZone.AnyInteractable(m => m.Card.Name == "Treant"));
 		public static readonly SelfCondition IsControllingLackey =
-			new SelfCondition(me => me.Controller.BoardZone.Any(m => m.Card[Enums.GameTag.MARK_OF_EVIL] == 1));
+			new SelfCondition(me => me.Controller.BoardZone.AnyInteractable(m => m.Card[GameTag.MARK_OF_EVIL] == 1));
 
 		public static readonly SelfCondition IsSpellDmgOnHero = new SelfCondition(me => me.Controller.CurrentSpellPower > 0);
 		public static readonly SelfCondition IsntSpellDmgOnHero = new SelfCondition(me => me.Controller.CurrentSpellPower == 0);
@@ -180,45 +180,50 @@ namespace SabberStoneCore.Conditions
 		public static SelfCondition AnyNonClassCardInHand(CardClass cardClass)
 			=> new SelfCondition(me => me.Controller.HandZone.Any(p => p.Card.Class != cardClass));
 
+		// A board count reads the minions an effect may see: Untouchable minions (Dormant and permanents) take a slot
+		// but are not part of the zone's gameplay contents. Other zones have no Untouchable members and read raw.
+		private static int ZoneCount(Controller controller, Zone zone)
+			=> zone == Zone.PLAY ? controller.BoardZone.CountExceptUntouchables : controller.ControlledZones[zone].Count;
+
 		public static SelfCondition IsZoneCount(Zone zone, int amount, RelaSign relaSign = RelaSign.EQ)
 			=> new SelfCondition(me =>
-					relaSign == RelaSign.EQ && me.Controller.ControlledZones[zone].Count == amount
-				 || relaSign == RelaSign.GEQ && me.Controller.ControlledZones[zone].Count >= amount
-				 || relaSign == RelaSign.LEQ && me.Controller.ControlledZones[zone].Count <= amount);
+					relaSign == RelaSign.EQ && ZoneCount(me.Controller, zone) == amount
+				 || relaSign == RelaSign.GEQ && ZoneCount(me.Controller, zone) >= amount
+				 || relaSign == RelaSign.LEQ && ZoneCount(me.Controller, zone) <= amount);
 
 		public static SelfCondition IsOpZoneCount(Zone zone, int amount, RelaSign relaSign = RelaSign.EQ)
 			=> new SelfCondition(me =>
-					relaSign == RelaSign.EQ && me.Controller.Opponent.ControlledZones[zone].Count == amount
-				 || relaSign == RelaSign.GEQ && me.Controller.Opponent.ControlledZones[zone].Count >= amount
-				 || relaSign == RelaSign.LEQ && me.Controller.Opponent.ControlledZones[zone].Count <= amount);
+					relaSign == RelaSign.EQ && ZoneCount(me.Controller.Opponent, zone) == amount
+				 || relaSign == RelaSign.GEQ && ZoneCount(me.Controller.Opponent, zone) >= amount
+				 || relaSign == RelaSign.LEQ && ZoneCount(me.Controller.Opponent, zone) <= amount);
 
 		public static SelfCondition HasBoardMinion(GameTag tag, int amount, RelaSign relaSign = RelaSign.EQ)
 			=> new SelfCondition(me =>
 			{
-				return relaSign == RelaSign.EQ && me.Controller.BoardZone.Any(p => GetTagValue(p, tag) == amount)
-				       || relaSign == RelaSign.GEQ && me.Controller.BoardZone.Any(p => GetTagValue(p, tag) >= amount)
-				       || relaSign == RelaSign.LEQ && me.Controller.BoardZone.Any(p => GetTagValue(p, tag) <= amount);
+				return relaSign == RelaSign.EQ && me.Controller.BoardZone.AnyInteractable(p => GetTagValue(p, tag) == amount)
+				       || relaSign == RelaSign.GEQ && me.Controller.BoardZone.AnyInteractable(p => GetTagValue(p, tag) >= amount)
+				       || relaSign == RelaSign.LEQ && me.Controller.BoardZone.AnyInteractable(p => GetTagValue(p, tag) <= amount);
 			});
 
 		public static SelfCondition HasOpBoardMinion(GameTag tag, int amount, RelaSign relaSign = RelaSign.EQ)
 			=> new SelfCondition(me =>
 			{
 
-				return relaSign == RelaSign.EQ && me.Controller.Opponent.BoardZone.Any(p => GetTagValue(p, tag) == amount)
-				       || relaSign == RelaSign.GEQ && me.Controller.Opponent.BoardZone.Any(p => GetTagValue(p, tag) >= amount)
-				       || relaSign == RelaSign.LEQ && me.Controller.Opponent.BoardZone.Any(p => GetTagValue(p, tag) <= amount);
+				return relaSign == RelaSign.EQ && me.Controller.Opponent.BoardZone.AnyInteractable(p => GetTagValue(p, tag) == amount)
+				       || relaSign == RelaSign.GEQ && me.Controller.Opponent.BoardZone.AnyInteractable(p => GetTagValue(p, tag) >= amount)
+				       || relaSign == RelaSign.LEQ && me.Controller.Opponent.BoardZone.AnyInteractable(p => GetTagValue(p, tag) <= amount);
 			});
 
 		public static SelfCondition HasOp(GameTag tag, int amount, RelaSign relaSign = RelaSign.EQ)
 			=> new SelfCondition(me =>
 				   relaSign == RelaSign.EQ &&
-				   (me.Controller.Opponent.BoardZone.Any(p => p[tag] == amount)
+				   (me.Controller.Opponent.BoardZone.AnyInteractable(p => p[tag] == amount)
 				    || me.Controller.Opponent.Hero[tag] == amount)
 				|| relaSign == RelaSign.GEQ &&
-				   me.Controller.Opponent.BoardZone.Any(p => p[tag] >= amount
+				   (me.Controller.Opponent.BoardZone.AnyInteractable(p => p[tag] >= amount)
 					|| me.Controller.Opponent.Hero[tag] >= amount)
 				|| relaSign == RelaSign.LEQ &&
-				   me.Controller.Opponent.BoardZone.Any(p => p[tag] <= amount
+				   (me.Controller.Opponent.BoardZone.AnyInteractable(p => p[tag] <= amount)
 				    || me.Controller.Opponent.Hero[tag] <= amount));
 
 
@@ -279,10 +284,16 @@ namespace SabberStoneCore.Conditions
 
 		public static SelfCondition IsOpBoardCount(int value, RelaSign relaSign = RelaSign.EQ)
 		{
-			return new SelfCondition(me => relaSign == RelaSign.EQ && me.Controller.Opponent.BoardZone.Count == value
-												|| relaSign == RelaSign.GEQ && me.Controller.Opponent.BoardZone.Count >= value
-												|| relaSign == RelaSign.LEQ && me.Controller.Opponent.BoardZone.Count <= value);
+			return new SelfCondition(me => relaSign == RelaSign.EQ && me.Controller.Opponent.BoardZone.CountExceptUntouchables == value
+												|| relaSign == RelaSign.GEQ && me.Controller.Opponent.BoardZone.CountExceptUntouchables >= value
+												|| relaSign == RelaSign.LEQ && me.Controller.Opponent.BoardZone.CountExceptUntouchables <= value);
 		}
+
+		/// <summary>
+		/// Checks whether a played minion can still be affected. A reset can clear its pending-death flag off board.
+		/// </summary>
+		public static readonly SelfCondition IsStillInPlay = new SelfCondition(me =>
+			me is Minion minion && minion.Zone == minion.Controller.BoardZone && !minion.IsDead && !minion.Untouchable);
 
 		public static readonly SelfCondition HasProperTargetsInBoard =
 			new SelfCondition(me => !me.Card.MustHaveTargetToPlay || me.HasAnyValidPlayTargets);

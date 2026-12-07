@@ -4,7 +4,7 @@ import re
 source = (Path(__file__).parents[2] / "plugin/NativeShop.cs").read_text()
 builders = source.split("// BEGIN catalogue builders", 1)[1].split("\n", 1)[1].split("    // END catalogue builders", 1)[0]
 for name in ("CollectionCardBackProduct", "CollectionHeroSkinProduct", "ActiveCollectionController", "CollectionPurchaseContext", "RefuseCollectionPurchase",
-             "LocalTabs", "LocalPrice", "ValidProduct", "LocalModel", "UpdateAvailability", "RefreshPrices", "RefreshNeeded", "ModelPricesMatch", "DeckDetails", "NativeEntryValid", "Buy", "TickPurchase", "Acknowledge",
+             "LocalTabs", "LocalPrice", "ValidProduct", "LocalModel", "UpdateAvailability", "RefreshPrices", "RefreshNeeded", "ModelPricesMatch", "DeckDetails", "NativeEntryValid", "PrepareColdStartOffers", "EvaluatePackPrerequisite", "Buy", "TickPurchase", "Acknowledge",
              "GuardPurchase", "ClickFailed", "LocalPurchase", "ShowNotEnoughGold", "ShowPurchaseFailure", "ClearFinishedPurchase", "BuyPackTile",
              "PackQuantitySelect", "PackBuyCap", "LocalPack", "LocalPackSelection",
              "NoteDragRelease", "NoteTilePress", "ClearTilePress", "ExpireTilePress", "PackTileRelease", "SuccessShown",

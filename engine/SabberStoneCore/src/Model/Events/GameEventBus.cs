@@ -79,7 +79,12 @@ namespace SabberStoneCore.Model.Events
             }
         }
 
-        internal void Raise<T>(T value, Model.Entities.IEntity sender = null) where T : struct, IGameEvent
+        internal void Raise<T>(T value, IEntity sender = null) where T : struct, IGameEvent => Dispatch(value, sender, null);
+
+        internal void RaiseFiltered<T>(T value, Func<GameEventSubscription, bool> filter) where T : struct, IGameEvent =>
+            Dispatch(value, null, filter);
+
+        private void Dispatch<T>(T value, IEntity sender, Func<GameEventSubscription, bool> filter) where T : struct, IGameEvent
         {
             sender = sender ?? value.Sender;
             // Copy-on-write arrays freeze outer invocation; a nested raise reads the current array.
@@ -100,6 +105,7 @@ namespace SabberStoneCore.Model.Events
             for (int i = 0; i < snapshot.Length; i++)
             {
                 if (i > 0 && i == handPhaseStart) sender.Game.ProcessTasks();
+                if (filter != null && !filter(snapshot[i])) continue;
                 var handler = snapshot[i].Handler;
                 trace?.Invoke(value, handler, i);
                 if (scheduler == null) { handler(sender); continue; }

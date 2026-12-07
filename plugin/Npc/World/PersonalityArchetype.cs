@@ -63,7 +63,7 @@ public sealed class PersonalityCatalog
 {
     public const string ResourceName = "SoloStone.Npc.personalities-v1.json";
     public const int MaxMocksPerMatch = 2;
-    // Emotes the bot may send: the native transport qualifies these six (NativeMatch.SendNpcPresentation; Sorry is not qualified).
+    // NPC profiles choose the default slots. NativeMatch replaces Wow when Gullible Guard unlocks Sorry.
     public static readonly IReadOnlyList<string> BotEmotes = Array.AsReadOnly(new[] { "Greetings", "WellPlayed", "Thanks", "Wow", "Oops", "Threaten" });
     // Emotes a human may send (ReplyToHumanEmote detail).
     public static readonly IReadOnlyList<string> HumanEmotes = Array.AsReadOnly(new[] { "Greetings", "WellPlayed", "Thanks", "Wow", "Oops", "Threaten", "Sorry" });

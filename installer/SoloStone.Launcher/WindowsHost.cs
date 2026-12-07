@@ -81,21 +81,21 @@ namespace SoloStone
             if(apply && !new HashSet<string>(executables,StringComparer.OrdinalIgnoreCase).SetEquals(Executables(record)))
                 throw new InvalidOperationException("The copied executable list differs from the verified install record. "+InstallRecord.StartOver);
             CheckOwnedRules(record);
-            var start=FirewallPlan.Elevation(record,apply,Environment.GetFolderPath(Environment.SpecialFolder.System));
-            if(dryRun!=null) { dryRun(FirewallPlan.CommandLine(start)); return; }
-            try {
+            // #236: many copied executables need one elevated command per batch, each within cmd's 8191-character limit.
+            var starts=FirewallPlan.Elevation(record,apply,Environment.GetFolderPath(Environment.SpecialFolder.System));
+            if(dryRun!=null) { foreach(var start in starts) dryRun(FirewallPlan.CommandLine(start)); return; }
+            // #236: each batch is its own UAC prompt. A later one can be declined or fail after an earlier one
+            // already ran, so the finished count rides along in FirewallBatches and the stop messages say what
+            // actually happened instead of claiming nothing was removed. Running the step again re-executes every
+            // batch, deletes first, so a part-finished state repairs itself.
+            FirewallBatches.Run(starts,apply,start=>{
 #if SOLOSTONE_TEST_HOOKS
                 // The lab cannot answer a UAC prompt. The same fixed command line goes to the test driver, which runs it elevated.
-                if(TestElevation.Active) { if(TestElevation.Handoff(FirewallPlan.CommandLine(start))!=0) throw new InvalidOperationException("Firewall changes failed. The copy will not launch until protection is verified."); }
+                if(TestElevation.Active) return TestElevation.Handoff(FirewallPlan.CommandLine(start));
                 else
 #endif
-                using(var child=Process.Start(start)) {
-                    child.WaitForExit();
-                    if(child.ExitCode!=0) throw new InvalidOperationException("Firewall changes failed. The copy will not launch until protection is verified.");
-                }
-            } catch(Win32Exception e) when(e.NativeErrorCode==1223) {
-                throw new FirewallCancelledException(!apply);
-            }
+                { using(var child=Process.Start(start)) { child.WaitForExit(); return child.ExitCode; } }
+            });
             if(apply) VerifyFirewall(record,executables);
             else if(HasRules(record)) throw new InvalidOperationException("Some SoloStone firewall rules remain. Uninstall was stopped.");
         }
@@ -112,7 +112,7 @@ namespace SoloStone
             for(;;) {
                 record=InstallRecord.Load(record.Root);
                 var facts=ClientFacts.Read(record.Client);
-                var verdict=ClientGate.Evaluate(facts,TestedClient.Compiled(),new ManifestStore(record.Root,UpdateConfig.Compiled()).Current(),new NoBindingManifest(),IdleFailures(record.Root));
+                var verdict=ClientGate.Evaluate(facts,TestedClient.Compiled(),new ManifestStore(record.Root,UpdateConfig.Compiled()).Current(),new ReleaseBindingCheck(),IdleFailures(record.Root));
                 var current=record;
                 string grant=LaunchGate.Admit(record.Root,verdict,facts,record.ReleaseVersion,acceptWarning,()=>engine.BackupNow(current));
                 if(verdict.Kind==VerdictKind.Warning) progress(verdict.Message);
@@ -129,6 +129,10 @@ namespace SoloStone
                 foreach(string name in new[]{"plugin-loaded.txt","save-bound.txt","save-bound.txt.tmp"}) {
                     string path=Path.Combine(reports,name); Safety.NoLinks(path); if(File.Exists(path)) File.Delete(path);
                 }
+                // The plugin's marker side files carry a unique name per write; a crash mid-write can still leave one behind.
+                // Only the exact "plugin-loaded.txt.<32-hex GUID>.tmp" shape is ours: a legacy plugin-loaded.txt.tmp or any
+                // other lookalike is left alone (MarkerTemps), so cleanup never deletes or chokes on a file it does not own.
+                MarkerTemps.RemoveStale(reports);
                 LaunchGrant.Write(reports,run,grant,facts.Version);
                 var start=new ProcessStartInfo(Path.Combine(record.Client,"Hearthstone.exe")) {
                     UseShellExecute=false, WorkingDirectory=record.Client,
@@ -137,17 +141,24 @@ namespace SoloStone
                         +(previous==null?"":" -hs-profile-previous-run "+previous+" -hs-profile-relaunch-token "+token)
                         +" -logFile "+FirewallPlan.Quote(Path.Combine(reports,"Unity.log"))
                 };
+                // #197: the log baseline is read before the client starts, so an unchanged log from a previous
+                // run never counts as progress during the slow-start extension below.
+                var bootLog=ClientLogProgress.Baseline(Path.Combine(reports,"Unity.log"));
                 DateTime started=DateTime.UtcNow; progress("Starting SoloStone…");
                 using(var client=Process.Start(start)) {
                     string identity=WindowsIdentity.GetCurrent().Name;
                     bool timedOut;
-                    if(!WaitMarker(client,Path.Combine(reports,"plugin-loaded.txt"),lines=>lines.Length>=2 && lines[0]==run && lines[1]==identity,engine.MarkerSeconds(),out timedOut,()=>ClientCheckFile.Holding(reports,run))) {
+                    if(!WaitMarker(client,Path.Combine(reports,"plugin-loaded.txt"),lines=>lines.Length>=2 && lines[0]==run && lines[1]==identity,engine.MarkerSeconds(),out timedOut,()=>ClientCheckFile.Holding(reports,run),bootLog)) {
+                        // #197: the exit code read before any kill. A killed client reports a meaningless code, which mislabeled timeouts.
+                        int? exitCode=client.HasExited?(int?)client.ExitCode:null;
                         if(!client.HasExited) { client.Kill(); client.WaitForExit(); }
                         LaunchGrant.Remove(reports);
-                        var outcome=Health.Classify(false,timedOut,timedOut?(int?)null:client.ExitCode);
-                        var health=engine.ReportHealth(outcome,timedOut?"The game did not confirm the mod in time.":ExitMessage(client.ExitCode,reports,run,record));
+                        var outcome=Health.Classify(false,timedOut,timedOut?null:exitCode);
+                        string stop=LaunchStop.Message(timedOut,exitCode,code=>ExitMessage(code,reports,run,record));
+                        var health=engine.ReportHealth(outcome,stop);
                         if(health.Restored) throw new UpdateRestoredException(health.Message);
-                        throw new InvalidOperationException(client.ExitCode!=0 ? ExitMessage(client.ExitCode,reports,run,record) : "The offline safety plugin did not confirm this launch. SoloStone was stopped. Check the verified plugin payload.");
+                        if(!string.IsNullOrEmpty(health.Message)) throw new InvalidOperationException(health.Message);
+                        throw new InvalidOperationException(stop);
                     }
                     LaunchGrant.Remove(reports);
                     engine.ReportHealth(HealthOutcome.Confirmed,null);
@@ -176,20 +187,25 @@ namespace SoloStone
                 }
             }
         }
-        static bool WaitMarker(Process client,string path,Func<string[],bool> validate,int seconds,out bool timedOut,Func<bool> holding=null) {
-            DateTime deadline=DateTime.UtcNow.AddSeconds(seconds), limit=DateTime.UtcNow.AddSeconds(Math.Max(seconds,Health.ChecksWaitSeconds));
-            timedOut=false;
-            while(DateTime.UtcNow<deadline || (holding!=null && DateTime.UtcNow<limit && holding())) {
-                if(client.HasExited) return false;
+        // log: the client's own log beside the marker, baselined before launch. Only plugin-loaded.txt gets it
+        // (#review): a save switch on an already-loaded client must still fail within its plain window, not the
+        // slow-start cap, however busy the log stays.
+        static bool WaitMarker(Process client,string path,Func<string[],bool> validate,int seconds,out bool timedOut,Func<bool> holding=null,ClientLogProgress log=null) {
+            Func<LaunchWait.Poll> poll=()=>{
+                if(client.HasExited) return LaunchWait.Poll.Exited;
                 Safety.NoLinks(path);
                 if(File.Exists(path)) {
-                    if(new FileInfo(path).Length>8192) return false;
-                    try { if(validate(File.ReadAllLines(path))) return true; } catch(IOException) {}
+                    if(new FileInfo(path).Length>8192) return LaunchWait.Poll.Bad;
+                    try { if(validate(File.ReadAllLines(path))) return LaunchWait.Poll.Ready; } catch(IOException) {}
                 }
-                Thread.Sleep(200);
-            }
-            timedOut=true;
-            return false;
+                return LaunchWait.Poll.Waiting;
+            };
+            // #197: monotonic elapsed (a Stopwatch), never the wall clock, so a system clock jump cannot
+            // shorten or extend the deadline, the hold window or the slow-start cap.
+            var clock=Stopwatch.StartNew();
+            Func<bool> progressing=log==null?null:new Func<bool>(log.Advanced);
+            return LaunchWait.Wait(poll,holding,progressing,seconds,Health.ChecksWaitSeconds,Health.SlowStartSeconds,Health.SlowQuietSeconds,
+                ()=>clock.ElapsedMilliseconds,ms=>Thread.Sleep(ms),out timedOut);
         }
         static string ExitMessage(int code,string reports,string run,InstallRecord record) {
             switch(code) {
@@ -215,21 +231,22 @@ namespace SoloStone
     {
         public string SaveRoot => WindowsHost.SaveRoot;
         public string IdleProblem() => WindowsHost.IdleFailures(installRoot).FirstOrDefault();
+        public IEnumerable<string> RegisteredFolders() => WindowsHost.RegisteredFolders();
         internal static bool HandedOff;
         internal static string OwnFolder => AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
         public bool RunningFrom(string folder) => PhysicalPaths.SameFolder(OwnFolder,folder);
         readonly string installRoot;
         internal WindowsUpdateHost(string root) { installRoot=root; }
-        void HandOff(string exe,string command,string version) {
+        void HandOff(string exe,string command,string version,string source=null,bool acceptWarning=false) {
             // It shows its own window and holds the instance, so a re-click while it runs does nothing but raise that window.
-            var start=new ProcessStartInfo(exe,Options.HelperArguments(command,installRoot,version,Process.GetCurrentProcess().Id)) { UseShellExecute=false, WorkingDirectory=Path.GetDirectoryName(exe) };
+            var start=new ProcessStartInfo(exe,Options.HelperArguments(command,installRoot,version,Process.GetCurrentProcess().Id,source,acceptWarning)) { UseShellExecute=false, WorkingDirectory=Path.GetDirectoryName(exe) };
             Process.Start(start).Dispose();
             HandedOff=true;
         }
-        public void HandOffSwap(string stagedApp,string version) => HandOff(Path.Combine(stagedApp,"SoloStone.exe"),"finish-swap",version);
+        public void HandOffSwap(string stagedApp,string version,string source=null,bool acceptWarning=false) => HandOff(Path.Combine(stagedApp,"SoloStone.exe"),"finish-swap",version,source,source!=null && acceptWarning);
         public void HandOffUndo(string helperFolder) => HandOff(Path.Combine(helperFolder,"SoloStone.exe"),"finish-undo",null);
-        public Verdict CheckStaged(string stagedApp,string root) {
-            var start=new ProcessStartInfo(Path.Combine(stagedApp,"SoloStone.exe"),"check-client --root "+FirewallPlan.Quote(root)+" --json") {
+        public Verdict CheckStaged(string stagedApp,string root,string source=null,bool prepared=false) {
+            var start=new ProcessStartInfo(Path.Combine(stagedApp,"SoloStone.exe"),"check-client --root "+FirewallPlan.Quote(root)+" --json"+(source==null?"":" --source "+FirewallPlan.Quote(source))+(prepared?" --prepared":"")) {
                 UseShellExecute=false, CreateNoWindow=true, RedirectStandardOutput=true, RedirectStandardError=true, WorkingDirectory=stagedApp };
             using(var child=Process.Start(start)) {
                 var output=child.StandardOutput.ReadToEndAsync(); var errors=child.StandardError.ReadToEndAsync();

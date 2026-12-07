@@ -13,6 +13,16 @@ internal static class DeckRecordChecks
         Fold();
         TextFormat();
         Settlement(root);
+        var path = Path.Combine(root, "legacy-deck-stats.xml");
+        using (var p = new LocalProfile(path))
+        {
+            Play(p, "mage", "Won", 10);
+        }
+        var legacy = System.Xml.Linq.XDocument.Load(path);
+        foreach (var date in legacy.Descendants("SettledUtc").ToList()) date.Remove();
+        legacy.Save(path);
+        using (var p = new LocalProfile(path))
+            Check(p.DeckStatsBook().Single(entry => entry.Key == "mage").Stats.Wins == 1, "legacy win lists the deck without a settlement timestamp");
         Console.WriteLine("PASS deck record: fold (W/L/concede/abandon/tie, Ranked+Casual split, other decks, legacy custom key, unsettled rows), text, "
             + "settlement counted once (win, loss, concede, tie, replay, restart, abandon, rematch, debug scenario), nothing stored in the save");
     }

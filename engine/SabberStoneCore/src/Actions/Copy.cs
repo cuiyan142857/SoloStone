@@ -72,11 +72,12 @@ namespace SabberStoneCore.Actions
                 if (source[HandProgressRules.PrivateAttachmentTarget] != 0)
                     copiedEntity[HandProgressRules.PrivateAttachmentTarget] = copiedEntity.Id;
 
-				int? modifiedCost = CostRules.CopyableScalar((Playable)source);
-                CostRules.ClearScalarAuraMemory((Playable)copiedEntity);
-
-				if (modifiedCost.HasValue && !CostRules.HasManaNumbers(source))
-					copiedEntity.Cost = modifiedCost.Value;
+                var costSource = (Playable)source;
+                var costCopy = (Playable)copiedEntity;
+                CostRules.ClearScalarAuraMemory(costCopy);
+                if (!CostRules.HasManaNumbers(source) && CostRules.CopyableScalar(costSource) is int cost)
+                    costCopy.SetCostValue(cost, persistent: false);
+                costCopy._explicitCost = costSource._explicitCost;
 
                 // Suppress printed powers first; realized buffs and copied attachments follow below.
                 if (!preserveBoardMinionState && source is Minion silencedSource && silencedSource.IsSilenced)
@@ -105,7 +106,7 @@ namespace SabberStoneCore.Actions
 					{
                         // External aura actors belong to their destination, not to copied state.
                         if (preserveBoardMinionState && AuraAttachment(e.Creator?.OngoingEffect, e.Card)) continue;
-                        if (e.Card.Id == "EDR_469e" || DormantRules.IsHelper(e) || e.Card.Id == "GBL_999e") continue;
+                        if (DormantRules.IsHelper(e) || e.Card.Id == "GBL_999e") continue;
                         // Destination adjacency owns presentation; never inherit another slot's actor.
                         if (e.Creator?.OngoingEffect is HandAdjacencyCostAura adjacency && adjacency.OwnsPresentation(e)) continue;
 						Enchantment instance = Enchantment.CopyAttachment(in controller, e.Creator, copiedEntity, e);
@@ -191,14 +192,6 @@ namespace SabberStoneCore.Actions
 
             if (source.Card.Shatter != null) ShatterRules.CopyState(source, copiedEntity);
             if (source.Card.HandProgress != null) HandProgressRules.CopyState(source, copiedEntity);
-
-            // Board copies retain awakened state and an independent remaining timer.
-            if (sourceZone == Zone.PLAY && targetZone == Zone.PLAY && source is Minion original && !DormantRules.HasState(original) &&
-                (source.Card.Id == "CORE_BT_156" || source.Card.Id == "EDR_469"))
-            {
-                ((Minion)copiedEntity).CopiedDormantState = original[GameTag.DORMANT];
-                copiedEntity[GameTag.TAG_SCRIPT_DATA_NUM_1] = original[GameTag.TAG_SCRIPT_DATA_NUM_1];
-            }
 
 			if (copyEnchantments && HeraldRules.IsSoldier(source.Card))
             {

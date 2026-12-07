@@ -37,16 +37,16 @@ internal static class DeckVersionSaveTests
             foreach (var premium in new[] { TAG_PREMIUM.DIAMOND, TAG_PREMIUM.SIGNATURE, TAG_PREMIUM.GOLDEN, TAG_PREMIUM.NORMAL })
             {
                 int copies = Math.Min(left, profile.OwnedCount(group.Key, (int)premium));
-                if (copies > 0) owned.SetCount(copies, premium);
+                if (copies > 0) owned.SetSlotCount(copies, premium);
                 left -= copies;
             }
             if (owned.Count > 0) deck.GetSlots().Add(owned);
-            if (left > 0) { var ghost = new CollectionDeckSlot { CardID = group.Key }; ghost.SetCount(left, TAG_PREMIUM.NORMAL); deck.GetSlots().Add(ghost); }
+            if (left > 0) { var ghost = new CollectionDeckSlot { CardID = group.Key }; ghost.SetSlotCount(left, TAG_PREMIUM.NORMAL); deck.GetSlots().Add(ghost); }
             foreach (string companion in LocalDecks.FabledBundle(group.Key).Where(saved.Cards.Contains))
             {
                 var primary = deck.GetSlots().First(slot => slot.CardID == group.Key);
                 var slot = new CollectionDeckSlot { CardID = companion, Owned = primary.Owned };
-                slot.SetCount(1, (TAG_PREMIUM)Enumerable.Range(0, 4).Reverse().First(p => primary.GetCount((TAG_PREMIUM)p) > 0));
+                slot.SetSlotCount(1, (TAG_PREMIUM)Enumerable.Range(0, 4).Reverse().First(p => primary.SlotCount((TAG_PREMIUM)p) > 0));
                 deck.GetSlots().Add(slot);
             }
         }
@@ -69,9 +69,9 @@ internal static class DeckVersionSaveTests
     {
         var slot = deck.GetSlots().Single(row => row.CardID == id);
         int count = slot.Count;
-        slot.SetCount(count, version);
+        slot.SetSlotCount(count, version);
         foreach (var other in new[] { TAG_PREMIUM.NORMAL, TAG_PREMIUM.GOLDEN, TAG_PREMIUM.DIAMOND, TAG_PREMIUM.SIGNATURE }.Where(p => p != version))
-            slot.SetCount(0, other);
+            slot.SetSlotCount(0, other);
     }
 
     private static LocalProfile Open(string path, ProfileOptions options) => new LocalProfile(path, options);
@@ -129,7 +129,7 @@ internal static class DeckVersionSaveTests
                 | System.Reflection.BindingFlags.NonPublic).SetValue(side, parent);
             foreach (var card in row.CardEntries)
             {
-                var slot = new CollectionDeckSlot { CardID = card.Id, Owned = true }; slot.SetCount(1, (TAG_PREMIUM)card.Premium);
+                var slot = new CollectionDeckSlot { CardID = card.Id, Owned = true }; slot.SetSlotCount(1, (TAG_PREMIUM)card.Premium);
                 side.GetSlots().Add(slot);
             }
             parent.GetAllSideboards().Add(row.Source, side);
@@ -171,8 +171,8 @@ internal static class DeckVersionSaveTests
             && !Companions.Contains(slot.CardID) && !LocalDecks.KnownBundleAndSideboardCards.Any(card => card.Id == slot.CardID)
             && !working.GetAllSideboards().ContainsKey(slot.CardID));
         string removed = edited.CardID;
-        var version = Enumerable.Range(0, 4).Select(p => (TAG_PREMIUM)p).First(p => edited.GetCount(p) > 0);
-        edited.SetCount(edited.GetCount(version) - 1, version);
+        var version = Enumerable.Range(0, 4).Select(p => (TAG_PREMIUM)p).First(p => edited.SlotCount(p) > 0);
+        edited.SetSlotCount(edited.SlotCount(version) - 1, version);
         if (edited.Count == 0) working.GetSlots().Remove(edited);
         saved = NativeUIProbe.CommitLocalDraft(profile, working, prior);
         Check(saved.Cards.Count == before.Cards.Count - 1 && saved.Cards.Count(card => card == removed) == before.Cards.Count(card => card == removed) - 1
@@ -208,8 +208,8 @@ internal static class DeckVersionSaveTests
             // The reported failure: shop projection of the bought deck, then a cosmetics-only Done.
             var stale = Project(profile, shopDeck, restore: false);
             string staleVersions = string.Join(",", new[] { Medivh }.Concat(Companions).Select(id => string.Join("/",
-                Enumerable.Range(0, 4).Select(p => stale.GetSlots().Where(slot => slot.CardID == id).Sum(slot => slot.GetCount((TAG_PREMIUM)p))))));
-            if (cheat) Check(Companions.All(id => stale.GetSlots().Single(slot => slot.CardID == id).GetCount(TAG_PREMIUM.NORMAL) == 0),
+                Enumerable.Range(0, 4).Select(p => stale.GetSlots().Where(slot => slot.CardID == id).Sum(slot => slot.SlotCount((TAG_PREMIUM)p))))));
+            if (cheat) Check(Companions.All(id => stale.GetSlots().Single(slot => slot.CardID == id).SlotCount(TAG_PREMIUM.NORMAL) == 0),
                 "fixture: template filling gives the companions a premium version on a cheat save: " + staleVersions);
             if (cheat)
             {
@@ -249,7 +249,7 @@ internal static class DeckVersionSaveTests
                 var sidePrior = Project(profile, sideSaved);
                 var sideWorking = Project(profile, sideSaved);
                 var sideSlot = sideWorking.GetAllSideboards()["JAIL_397"].GetSlots().Single();
-                sideSlot.SetCount(1, TAG_PREMIUM.GOLDEN); sideSlot.SetCount(0, TAG_PREMIUM.NORMAL);
+                sideSlot.SetSlotCount(1, TAG_PREMIUM.GOLDEN); sideSlot.SetSlotCount(0, TAG_PREMIUM.NORMAL);
                 if (cheat)
                 {
                     var sideResult = NativeUIProbe.CommitLocalDraft(profile, sideWorking, sidePrior);

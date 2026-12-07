@@ -42,6 +42,24 @@ namespace SabberStoneCore.Identity
 		/// <summary>Called once from the card container after the reprint modules are applied.</summary>
 		internal static void Build(IEnumerable<Card> cards, Dictionary<string, Card> byId)
 		{
+			var links = ComputeLinks(cards, byId);
+			Links.Clear();
+			foreach (KeyValuePair<int, int> link in links) Links[link.Key] = link.Value;
+			Roots = ResolveRoots(links);
+		}
+
+		internal static Dictionary<int, int> ComputeRoots(IEnumerable<Card> cards, Dictionary<string, Card> byId) =>
+			ResolveRoots(ComputeLinks(cards, byId));
+
+		private static Dictionary<int, int> ResolveRoots(Dictionary<int, int> links)
+		{
+			var roots = new Dictionary<int, int>();
+			foreach (int dbf in links.Keys) roots[dbf] = Resolve(links, dbf);
+			return roots;
+		}
+
+		private static Dictionary<int, int> ComputeLinks(IEnumerable<Card> cards, Dictionary<string, Card> byId)
+		{
 			var byDbf = new Dictionary<int, Card>();
 			foreach (Card c in cards) byDbf[c.AssetId] = c;
 			var links = new Dictionary<int, int>();
@@ -64,17 +82,14 @@ namespace SabberStoneCore.Identity
 				if (target != 0 && target != c.AssetId) links[c.AssetId] = target;
 			}
 			// Last link: collectible cards of one English name and one card type are one card, even when the facts carry no 858 or 1413
-			// for the pair. Heroes are skipped (a hero skin shares its name with other skins). Checked in the proofs for every such group.
-			foreach (var group in byDbf.Values.Where(c => c.Collectible && c.Type != CardType.HERO).GroupBy(c => (c.Name, c.Type)))
+			// for the pair. Heroes are skipped (a hero skin shares its name with other skins). VAN_ cards are excluded because
+			// PinnedClassicCatalog omits localized CARDNAME from its fingerprint, so edited/localized names must not merge distinct cards.
+			foreach (var group in byDbf.Values.Where(c => c.Collectible && c.Type != CardType.HERO && !c.Id.StartsWith("VAN_", StringComparison.Ordinal)).GroupBy(c => (c.Name, c.Type)))
 			{
 				var groupRoots = group.Select(c => Resolve(links, c.AssetId)).Distinct().OrderBy(r => r).ToArray();
 				for (int i = 1; i < groupRoots.Length; i++) links[groupRoots[i]] = groupRoots[0];
 			}
-			Links.Clear();
-			foreach (KeyValuePair<int, int> link in links) Links[link.Key] = link.Value;
-			var roots = new Dictionary<int, int>();
-			foreach (int dbf in links.Keys) roots[dbf] = Resolve(links, dbf);
-			Roots = roots;
+			return links;
 		}
 
 		private static int Resolve(Dictionary<int, int> links, int dbf)

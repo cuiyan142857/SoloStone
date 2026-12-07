@@ -192,7 +192,7 @@ internal static class NativeWelcomeUI
         {
             var booster = new RewardItemDataModel { ItemType = RewardItemType.BOOSTER, Quantity = quantity,
                 ItemId = FairPackRules.NativeBoosterId(LocalWelcomeGift.PackType) };
-            if (!RewardUtils.InitializeRewardItemDataModel(booster, TAG_RARITY.INVALID, TAG_PREMIUM.NORMAL, out string reason))
+            if (!NativeClientApi.InitializeReward(booster, TAG_RARITY.INVALID, TAG_PREMIUM.NORMAL, out string reason))
                 throw new InvalidOperationException("welcome booster item: " + reason);
             return booster;
         }

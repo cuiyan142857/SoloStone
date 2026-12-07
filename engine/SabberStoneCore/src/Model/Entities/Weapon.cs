@@ -51,6 +51,27 @@ namespace SabberStoneCore.Model.Entities
 	public partial class Weapon
 #pragma warning disable CS1591 // Missing XML comment for publicly visible type or member
 	{
+		internal static Card ArmorAttackWeapon { private get; set; }
+		private bool UsesArmorForAttack => Card.IsSameCardAs(ArmorAttackWeapon);
+		internal bool ArmorSetsAttack => UsesArmorForAttack && ReferenceEquals(Controller.Hero?.Weapon, this);
+
+		public override int this[GameTag tag]
+		{
+			get => tag == GameTag.ATK && ArmorSetsAttack ? System.Math.Max(0, Controller.Hero.Armor) : base[tag];
+			set
+			{
+				// Keep ordinary modifiers in the underlying stat, without publishing them as the equipped Attack.
+				if (tag == GameTag.ATK && ArmorSetsAttack) NativeTags[tag] = value;
+				else base[tag] = value;
+			}
+		}
+
+		internal void PublishArmorAttackChange(int previousAttack)
+		{
+			if (_history && UsesArmorForAttack && AttackDamage != previousAttack)
+				Game.PowerHistory.Add(Kettle.PowerHistoryBuilder.TagChange(Id, GameTag.ATK, AttackDamage));
+		}
+
 		public int AttackDamage
 		{
 			get { return System.Math.Max(0, this[GameTag.ATK]); }

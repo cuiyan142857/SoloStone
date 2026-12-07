@@ -12,6 +12,33 @@ internal static partial class Program
 {
     private static void CompanionAndLarvaProjection()
     {
+        foreach (bool bot in new[] { false, true })
+        foreach (var id in new[] { "MEND_300", "MEND_303", "MEND_307" })
+        {
+            var (match, capture) = AnimationMatch(bot);
+            var player = match.Game.CurrentPlayer;
+            var old = CompanionRules.Roster(player);
+            var source = Generic.DrawCard(player, Cards.FromId(id));
+            FlushHistory(match);
+            int cursor = capture.WirePackets.Count;
+            InvokeProcess(match, PlayCardTask.Any(player, source));
+            FlushHistory(match);
+            var rows = capture.HistorySnapshots(cursor).SelectMany(packet => packet.List).ToArray();
+            var previews = rows.Where(row => row.HasMetaData && (int)row.MetaData.Type == (int)MetaDataType.SHOW_BIG_CARD)
+                .Select(row => row.MetaData.Info.Single()).ToArray();
+            Check(previews.Distinct().Count() == 3 && previews.Length == 3, id + " presents every companion slot");
+            var roster = CompanionRules.Roster(player);
+            for (int i = 0; i < previews.Length; i++)
+            {
+                var actor = rows.TakeWhile(row => !(row.HasMetaData && row.MetaData.Info.Contains(previews[i])))
+                    .Single(row => row.HasFullEntity && row.FullEntity.Entity == previews[i]).FullEntity;
+                Check(actor.Name == roster[i] && actor.Tags.Any(tag => tag.Name == (int)GameTag.TRANSFORMED_FROM_CARD
+                    && tag.Value == Cards.FromId(old[i]).AssetId), id + " names both sides of the transformation");
+            }
+            var faults = NativeAdmission.ValidatePackets(capture.HistorySnapshots().Select(packet => (IReadOnlyList<PowerHistoryData>)packet.List));
+            Check(faults.Count == 0, id + " native admission: " + string.Join("; ", faults));
+        }
+        CompanionUpgradeRewind();
         for (int i = 1; i <= 11; i++)
         {
             var capture = new Capture(); var match = StartAtHumanTurn(capture);
@@ -80,4 +107,42 @@ internal static partial class Program
         }
         Console.WriteLine("PASS companion/Larva native identities, costs, exhaustion, retirement and private roster");
     }
+
+    private static void CompanionUpgradeRewind()
+    {
+        string pet = PetFamilyWithNative(4);
+        using var fixture = new LikeMatchFixture(true, pet);
+        var capture = new Capture();
+        var match = new NativeMatch(capture.Send, "warrior", "warrior", 8427) {
+            DebugScenario = DebugScenario.Parse("humanHand=MEND_300,TIME_003\nhumanMana=10")
+        };
+        match.Start();
+        match.SendChoices(capture.Last<EntityChoices>(17).Id, new List<int>());
+        match.StopNpc();
+        var p = match.Game.Player1;
+        int petId = PetEntity(NativeHistory(capture), pet).Entity;
+        int cursor = capture.WirePackets.Count;
+        InvokeProcess(match, p.Options().First(t => t.Source?.Card.Id == "MEND_300"));
+        FlushFieldHistory(match);
+        var upgrade = capture.HistorySnapshots(cursor).SelectMany(packet => packet.List).ToArray();
+        var previews = upgrade.Where(row => row.HasMetaData && (int)row.MetaData.Type == (int)MetaDataType.SHOW_BIG_CARD)
+            .Select(row => row.MetaData.Info.Single()).ToArray();
+        Check(previews.Length == 3 && previews.Distinct().Count() == 3 && previews.All(id => id < petId),
+            "all three upgrade previews lie below the pet's reset ID");
+
+        InvokeProcess(match, p.Options().First(t => t.Source?.Card.Id == "TIME_003"));
+        FlushFieldHistory(match);
+        cursor = capture.WirePackets.Count;
+        InvokeProcess(match, ChooseTask.Pick(p, match.Game.Rewind.RewindEntityId));
+        FlushFieldHistory(match);
+        var rows = capture.HistorySnapshots(cursor).SelectMany(packet => packet.List).ToArray();
+        int reset = Array.FindIndex(rows, row => row.HasResetGame);
+        Check(reset >= 0 && PetEntity(rows.Skip(reset), pet).Entity == petId, "Rewind restores the same pet");
+        foreach (int id in previews)
+            Check(rows.Take(reset).Count(row => row.HasTagChange && row.TagChange.Entity == id
+                && row.TagChange.Tag == (int)GameTag.ZONE && row.TagChange.Value == (int)SabberStoneCore.Enums.Zone.REMOVEDFROMGAME) == 1
+                && !rows.Skip(reset).Any(row => row.HasFullEntity && row.FullEntity.Entity == id),
+                "Rewind retires each SETASIDE upgrade preview before GAME_RESET");
+    }
+
 }

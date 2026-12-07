@@ -41,7 +41,7 @@ public static class LocalCrafting
         Cards.All.ToDictionary(card => card.Id, StringComparer.Ordinal);
     private static readonly HashSet<string> CraftableIds = new HashSet<string>(
         // Fabled primaries and sideboard owners are ordinary legendaries here (owner 2026-10-30).
-        LocalShop.StandardCollectionCards.Select(card => card.Id), StringComparer.Ordinal);
+        LocalShop.StandardCollectionCards.Concat(LocalDecks.ClassicCards.Value).Select(card => card.Id), StringComparer.Ordinal);
 
     private static readonly HashSet<string> GrantOnlyIds = new HashSet<string>(
         LocalWelcomeGift.HistoricalCardIds, StringComparer.Ordinal);
@@ -65,7 +65,7 @@ public static class LocalCrafting
             && card.Type != (CardType)39) return CraftIneligibility.HeroOrNonCard; // Location, absent from the legacy engine enum.
         if (!card.Collectible) return CraftIneligibility.NotCollectible;
         if (card.Rarity == Rarity.FREE || LocalEconomy.StarterCollection.ContainsKey(cardId)) return CraftIneligibility.FreeCard;
-        if (!CraftableIds.Contains(cardId)) return CraftIneligibility.NotInCraftableSets;
+        if (LocalDecks.HiddenClassicCard(cardId) || !CraftableIds.Contains(cardId)) return CraftIneligibility.NotInCraftableSets;
         return CraftIneligibility.None;
     }
 

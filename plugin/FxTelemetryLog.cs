@@ -11,18 +11,25 @@ using MiniJSON;
 internal sealed class FxTelemetryRecord
 {
     internal string RunId, MatchId, Event, BlockType, CardId, EffectCardId, Side, ControllerType, Prefab, SpellName, Error;
-    internal string BlockingCauses, BlockingSpells, BlockingSpellControllers, StateName, ReachedStateName;
+    internal string BlockingCauses, BlockingSpells, BlockingSpellControllers, StateName, ReachedStateName, ActionBlock;
     internal int? Frame, TaskList, SourceEntity, EffectIndex, SubOption, Controller, EffectId, SpellId, State, RequestedState, Targets;
     internal int? SubSpellId, TriggerKeyword;
     internal float? Realtime;
     internal bool? EffectPresent, SpellPresent, Result, LocalPending, LocalActive, LocalUnresolved;
-    internal const string Header = "sequence\trunId\tmatchId\tevent\tframe\trealtime\ttaskList\tblockType\tsourceEntity\tcardId\teffectCardId\teffectIndex\tsubOption\tcontroller\tside\tcontrollerType\teffectId\teffectPresent\tprefab\tspellId\tspellPresent\tspellName\tstate\trequestedState\ttargets\tresult\tlocalPending\tlocalActive\tlocalUnresolved\terror\tblockingCauses\tblockingSpells\tblockingSpellControllers\tsubSpellId\ttriggerKeyword\tstateName\treachedStateName";
+    internal const string Header = "sequence\trunId\tmatchId\tevent\tframe\trealtime\ttaskList\tblockType\tsourceEntity\tcardId\teffectCardId\teffectIndex\tsubOption\tcontroller\tside\tcontrollerType\teffectId\teffectPresent\tprefab\tspellId\tspellPresent\tspellName\tstate\trequestedState\ttargets\tresult\tlocalPending\tlocalActive\tlocalUnresolved\terror\tblockingCauses\tblockingSpells\tblockingSpellControllers\tsubSpellId\ttriggerKeyword\tstateName\treachedStateName"
+#if !SOLOSTONE_RELEASE
+        + "\tactionBlock"
+#endif
+        ;
 
     private object[] Values(int sequence) => new object[] {
         sequence, RunId, MatchId, Event, Frame, Realtime, TaskList, BlockType, SourceEntity, CardId, EffectCardId,
         EffectIndex, SubOption, Controller, Side, ControllerType, EffectId, EffectPresent, Prefab, SpellId, SpellPresent,
         SpellName, State, RequestedState, Targets, Result, LocalPending, LocalActive, LocalUnresolved, Error,
-        BlockingCauses, BlockingSpells, BlockingSpellControllers, SubSpellId, TriggerKeyword, StateName, ReachedStateName
+        BlockingCauses, BlockingSpells, BlockingSpellControllers, SubSpellId, TriggerKeyword, StateName, ReachedStateName,
+#if !SOLOSTONE_RELEASE
+        ActionBlock,
+#endif
     };
     private static readonly string[] Columns = Header.Split('\t');
     internal Captured Capture(int sequence) => new Captured(Values(sequence));
@@ -170,6 +177,9 @@ internal sealed class FxTelemetryLog : IDisposable
             var states = recent.SelectMany(row => new[] { "stateName", "reachedStateName" }
                 .Where(row.ContainsKey).Select(key => Convert.ToString(row[key]))).Distinct().Cast<object>();
             spells.Add(new JsonNode { { "spellId", id }, { "spellName", Latest("spellName") }, { "prefab", Latest("prefab") },
+#if !SOLOSTONE_RELEASE
+                { "actionBlock", Latest("actionBlock") },
+#endif
                 { "sourceEntity", source == 0 ? Latest("sourceEntity") : source }, { "states", TestControlProtocol.List(states) },
                 { "currentSourceEntity", Latest("sourceEntity") }, { "currentState", exists ? current : "destroyed" }, { "active", active }, { "events", recent.Length } });
         }

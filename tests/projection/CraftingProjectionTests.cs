@@ -400,20 +400,20 @@ internal sealed class CollectionDeck
             int left = pair.Value;
             foreach (var premium in new[] { TAG_PREMIUM.DIAMOND, TAG_PREMIUM.SIGNATURE, TAG_PREMIUM.GOLDEN })
                 for (int take = Math.Min(left, CollectionManager.Get().GetOwnedCount(pair.Key, premium)); take > 0; take--, left--)
-                    AddCard(pair.Key, premium, true);
-            for (; left > 0; left--) AddCard(pair.Key, TAG_PREMIUM.NORMAL, true);
+                    AddCard(pair.Key, premium, 0, true);
+            for (; left > 0; left--) AddCard(pair.Key, TAG_PREMIUM.NORMAL, 0, true);
         }
     }
     internal void ClearSideboards() { if (FailProjection) throw new IOException("projection failed"); Sideboards.Clear(); }
     internal CollectionDeck GetOrCreateSideboard(string id, TAG_PREMIUM premium) => Sideboards[id] = new() { MainDeck = this };
-    internal bool AddCard(string id, TAG_PREMIUM premium, bool allowInvalid)
+    internal bool AddCard(string id, TAG_PREMIUM premium, int variantId, bool allowInvalid)
     {
         int used = (MainDeck ?? this).GetSlotsIncludingSideboards().Where(slot => slot.CardID == id && slot.Owned).Sum(slot => slot.GetCount(premium));
         bool owned = CollectionManager.Get().GetOwnedCount(id, premium) > used;
         // Native: a version that is not owned becomes a Normal ghost.
         if (CollectionManager.Get().PremiumAware && !owned) premium = TAG_PREMIUM.NORMAL;
         var slot = GetSlots().FirstOrDefault(slot => slot.CardID == id && slot.Owned == owned)
-            ?? InsertSlotWithCard(id, premium, owned, 0);
+            ?? InsertSlotWithCard(id, premium, variantId, owned, 0);
         slot.SetCount(slot.GetCount(premium) + 1, premium);
         Cards.Add(id);
         return true;
@@ -427,7 +427,7 @@ internal sealed class CollectionDeck
     }
     private readonly List<CollectionDeckSlot> slots = new();
     internal Dictionary<string, CollectionDeck> GetAllSideboards() => Sideboards;
-    internal CollectionDeckSlot InsertSlotWithCard(string id, TAG_PREMIUM premium, bool owned, int count)
+    internal CollectionDeckSlot InsertSlotWithCard(string id, TAG_PREMIUM premium, int variantId, bool owned, int count)
     {
         var slot = new CollectionDeckSlot { CardID = id, Owned = owned };
         slot.SetCount(count, premium);
@@ -444,8 +444,8 @@ internal sealed class CollectionDeckSlot
     internal int Count => counts.Values.Sum();
     internal int NumSubCards;
     internal bool Owned = true;
-    internal int GetCount(TAG_PREMIUM premium) => counts.GetValueOrDefault(premium);
-    internal void SetCount(int count, TAG_PREMIUM premium) => counts[premium] = count;
+    internal int GetCount(TAG_PREMIUM premium, int variantId = 0) => counts.GetValueOrDefault(premium);
+    internal void SetCount(int count, TAG_PREMIUM premium, int variantId = 0) => counts[premium] = count;
     internal EntityDef GetEntityDef() => new() { CardId = CardID };
     internal void CopyFrom(CollectionDeckSlot source) { CardID = source.CardID; Owned = source.Owned; counts = new(source.counts); }
 }
@@ -463,10 +463,10 @@ internal sealed class CollectionManager
     internal readonly Dictionary<string, int> Counts = new();
     internal readonly Dictionary<(string, TAG_PREMIUM), int> PremiumCounts = new();
     internal bool PremiumAware;
-    internal int GetNumCopiesInCollection(string id, TAG_PREMIUM premium) => premium == TAG_PREMIUM.NORMAL
+    internal int GetNumCopiesInCollection(string id, TAG_PREMIUM premium, int variantId = 0) => premium == TAG_PREMIUM.NORMAL
         ? Counts.GetValueOrDefault(id) : PremiumCounts.GetValueOrDefault((id, premium));
     internal int GetOwnedCount(string id, TAG_PREMIUM premium) => GetNumCopiesInCollection(id, premium);
-    internal int GetTrialCardCount(string id, TAG_PREMIUM premium) => 0;
+    internal int GetTrialCardCount(string id, TAG_PREMIUM premium, int variantId = 0) => 0;
     internal sealed class CardModification
     {
         internal enum ModificationType { Add, Remove }
@@ -545,4 +545,18 @@ internal sealed class CollectionDeckTray
     internal CollectionDeckTray GetDecksContent() => this;
     internal void RefreshMissingCardIndicators() => IndicatorRefreshes++;
     internal void UpdateCardList() => Refreshes++;
+}
+
+// This suite isolates projection from native method binding.
+internal static class NativeClientApi
+{
+    internal static CardRewardData CardReward(string id, TAG_PREMIUM premium, int quantity) => new(id, premium, quantity);
+    internal static int SlotCount(this CollectionDeckSlot slot, TAG_PREMIUM premium) => slot.GetCount(premium, 0);
+    internal static void SetSlotCount(this CollectionDeckSlot slot, int value, TAG_PREMIUM premium) => slot.SetCount(value, premium, 0);
+    internal static int TrialCopies(this CollectionManager manager, string id, TAG_PREMIUM premium) => manager.GetTrialCardCount(id, premium, 0);
+    internal static int CollectionCopies(this CollectionManager manager, string id, TAG_PREMIUM premium) => manager.GetNumCopiesInCollection(id, premium, 0);
+    internal static CollectionDeckSlot InsertDeckSlot(this CollectionDeck deck, string id, TAG_PREMIUM premium, bool owned, int count) =>
+        deck.InsertSlotWithCard(id, premium, 0, owned, count);
+    internal static bool AddDeckCard(this CollectionDeck deck, string id, TAG_PREMIUM premium, bool allowInvalid) =>
+        deck.AddCard(id, premium, 0, allowInvalid);
 }

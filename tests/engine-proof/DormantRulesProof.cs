@@ -189,9 +189,9 @@ internal static class DormantRulesProof
             Check(!awakeCopy.IsDormant, "awake modern legacy copy stays awake");
             Generic.ReturnToHandBlock(p.Opponent, awakeCopy);
             Core2026Proof.PlayEntity(g, p.Opponent, awakeCopy);
-            Check(awakeCopy.IsDormant && !DormantRules.HasState(awakeCopy)
+            Check(awakeCopy.IsDormant && DormantRules.HasState(awakeCopy)
                 && (id != "EDR_469" || awakeCopy.AppliedEnchantments.Single().Card.Id == "EDR_469e"),
-                "LegacyTakeover Unpinned_DormantLifecycle bounced awake copy starts fresh legacy sleep");
+                "LegacyTakeover Unpinned_DormantLifecycle bounced awake copy starts its printed sleep again");
         }
         Console.WriteLine("PASS LegacyTakeover: legacy condition retirement; hero power; board copy/control entry; clone/restore");
     }

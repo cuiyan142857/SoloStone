@@ -210,7 +210,8 @@ internal static class NpcTurnRunnerTests
                 Choices = new List<int> { offer.Id }, SourceId = human.Hero.Id };
             interrupted.Match.TickNpc();
             Check(!runner.Active && interrupted.choices != null, "human choice did not interrupt NPC");
-            interrupted.Match.SendChoices(interrupted.choices.Id, new List<int> { offer.Id });
+            // The forged offer never reached the wire, so the native prompt carries its display proxy.
+            interrupted.Match.SendChoices(interrupted.choices.Id, new List<int> { interrupted.choices.Entities[0] });
             Check(ReferenceEquals(runner, interrupted.Match.NpcRunner) && runner.State == NpcTurnState.Thinking
                 && runner.SearchMilliseconds == search && runner.ArtificialDelayMilliseconds == delay, "human answer reset turn budgets");
             runner.Cancel(); Invoke(interrupted.Match, "DriveUntilHumanInput");

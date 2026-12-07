@@ -27,8 +27,11 @@ internal static class AchievementCatalogChecks
             "world-tour", "made-to-measure", "welcome-to-legend", "among-the-hundred", "there-can-be-only-one"
         };
         var catalog = LocalAchievementCatalog.All;
-        var milestones = catalog.Skip(60).ToArray();
-        Check(catalog.Count == 64 && catalog.Select(row => row.Id).Distinct().Count() == 64
+        var milestones = catalog.Skip(60).Take(4).ToArray();
+        var dungeonFeats = catalog.Skip(64).ToArray();
+        Check(dungeonFeats.Length == 18 && dungeonFeats.All(row => DungeonRunAchievements.IsFeat(row.Id)
+            && row.Reward.GrantKindCount == 0), "Dungeon Run catalog must append 18 points-only feats");
+        Check(catalog.Select(row => row.Id).Distinct().Count() == catalog.Count
             && milestones.Select(row => row.Id).SequenceEqual(new[] { "first-signature-mastery", "first-diamond-mastery", "fifty-golden-masteries", "all-premium-deck" })
             && milestones.All(row => row.Reward.GrantKindCount == 0), "mastery milestone catalog changed");
         var all = catalog.Take(60).ToArray();

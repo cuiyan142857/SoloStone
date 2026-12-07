@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 using SabberStoneCore.Enums;
 using SabberStoneCore.Model;
@@ -34,6 +35,11 @@ namespace SabberStoneCore.Loader
 		}
 
 		internal static readonly Document Embedded = Read(typeof(CardFacts).Assembly.GetManifestResourceStream(Resource), Meta);
+		internal static readonly Lazy<string> EmbeddedSha256 = new Lazy<string>(() => {
+			using (var stream = typeof(CardFacts).Assembly.GetManifestResourceStream(Resource))
+			using (var sha = SHA256.Create())
+				return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "");
+		});
 
 		internal static Document Read(Stream stream, string meta)
 		{

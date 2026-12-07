@@ -9,8 +9,6 @@ using UnityEngine;
 
 internal static class NativeBigCardWatchdog
 {
-    // Native uses <=4s plus spell time. Keep 6s margin, also respecting explicit longer displays.
-    private const double TimeoutSeconds = 10, DisplayMarginSeconds = 6;
     private static readonly string[][] ReflectionBindings =
     {
         new[] { "Method", "HistoryManager", "RunFinishedCallbackAndDestroyBigCard", "", "", "" },
@@ -38,6 +36,8 @@ internal static class NativeBigCardWatchdog
     }
     private static CounterDisplay counterDisplay, observedCounter;
     internal static JsonNode LastRelease { get; private set; }
+    internal static bool HasCounterDisplay(object history) =>
+        ReferenceEquals(counterDisplay?.History, history) && counterDisplay?.Card != null;
 
     internal static void Initialize(Harmony harmony)
     {
@@ -149,15 +149,12 @@ internal static class NativeBigCardWatchdog
         catch (Exception) { return null; }
     }
 
-    internal static bool ShouldRelease(double elapsed, int queueCount, bool currentTask, bool pendingChoice, double normalDisplaySeconds = 4)
-    {
-        return !double.IsNaN(elapsed) && !double.IsInfinity(elapsed)
-            && !double.IsNaN(normalDisplaySeconds) && !double.IsInfinity(normalDisplaySeconds)
-            && elapsed > Math.Max(TimeoutSeconds, normalDisplaySeconds + DisplayMarginSeconds)
-            && queueCount > 0 && !currentTask && !pendingChoice;
-    }
+    internal static bool ShouldRelease(double elapsed, int queueCount, bool currentTask, bool pendingChoice,
+        double normalDisplaySeconds = 4, bool nativeTimeout = false) =>
+        NativeStallClock.ShouldReleaseBigCard(elapsed, queueCount, currentTask, pendingChoice, normalDisplaySeconds, nativeTimeout);
 
-    internal static void Update(bool ownsMatch, bool engineChoicePending, string matchId, ManualLogSource log)
+    internal static void Update(bool ownsMatch, bool humanChoicePending, string matchId, ManualLogSource log,
+        bool nativeTimeout = false, bool opposingChoicePending = false)
     {
         try
         {
@@ -205,21 +202,24 @@ internal static class NativeBigCardWatchdog
                 4 + Math.Max(0, front.GetGameEntity().GetAdditionalTimeToWaitForSpells())));
             var mode = front.GetResponseMode();
             bool waitingChoice = ChoicesWaitingBehindHistory(choices, front);
-            bool pendingChoice = !waitingChoice && (engineChoicePending || front.MustWaitForChoices() || choices.HasChoices()
-                    || mode == GameState.ResponseMode.CHOICE)
-                || front.IsMulliganBusy() || front.IsMulliganManagerActive() || front.IsInSubOptionMode()
+            bool inputInUse = front.IsMulliganBusy() || front.IsMulliganManagerActive() || front.IsInSubOptionMode()
                 || mode == GameState.ResponseMode.OPTION_TARGET
                 || mode == GameState.ResponseMode.OPTION_REVERSE_TARGET || mode == GameState.ResponseMode.SUB_OPTION
                 || front.GetFriendlyEntityChoices()?.ChoiceType == CHOICE_TYPE.TARGET
                 || input.GetHeldCard() != null || input.GetBattlecrySourceCard() != null
                 || choices.GetSubOptionParentCard() != null;
-            // Native can begin/resume the display after an answer; time spent choosing is never a stalled display.
-            if (pendingChoice) { since = now; return; }
+            bool pendingChoice = !waitingChoice && (humanChoicePending || opposingChoicePending
+                || front.MustWaitForChoices() || choices.HasChoices() || mode == GameState.ResponseMode.CHOICE);
+            bool onlyOpposingChoice = pendingChoice && !humanChoicePending && mode != GameState.ResponseMode.CHOICE
+                && front.GetFriendlyEntityChoices() == null && choices.GetChoiceStateForPlayer(front.GetFriendlyPlayerId()) == null
+                && (opposingChoicePending || choices.GetChoiceStateForPlayer(front.GetOpposingPlayerId()) != null);
+            if (NativeStallClock.HoldBigCardForChoice(inputInUse || pendingChoice && !onlyOpposingChoice,
+                onlyOpposingChoice, nativeTimeout, now, ref since)) return;
             int queueCount = processor.GetPowerQueue()?.Count ?? -1;
             double elapsed = now - since;
             // CanProcessPowerQueue includes IsHistoryBlocking: requiring it would disable the safety net itself.
             if (attempted || front.IsBusy()
-                || !ShouldRelease(elapsed, queueCount, processor.GetCurrentTaskList() != null, pendingChoice, normalSeconds)) return;
+                || !ShouldRelease(elapsed, queueCount, processor.GetCurrentTaskList() != null, false, normalSeconds, nativeTimeout)) return;
 
             var entity = (card == null ? null : card.GetEntity()) ?? history.GetPendingBigCardEntity();
             string cardId = entity?.GetCardId() ?? "unknown";

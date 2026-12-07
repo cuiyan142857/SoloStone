@@ -370,6 +370,10 @@ namespace SoloStone
     }
     public static class Hashes
     {
+        internal static bool SameSet(Dictionary<string,string> left,Dictionary<string,string> right)
+            => ReferenceEquals(left,right) || left!=null && right!=null && left.Count==right.Count
+                && left.All(row=>right.TryGetValue(row.Key,out var hash) && Safety.Same(row.Value,hash));
+
         public static string FileHash(string path) {
             Safety.NoLinks(path);
             using(var sha=SHA256.Create()) using(var file=File.OpenRead(path)) return BitConverter.ToString(sha.ComputeHash(file)).Replace("-","");
@@ -379,8 +383,21 @@ namespace SoloStone
             foreach(var row in files) {
                 string file=Safety.Child(root,row.Key);
                 if (row.Value==null || row.Value.Length!=64 || !row.Value.All(Uri.IsHexDigit) || !File.Exists(file) || !Safety.Same(FileHash(file),row.Value))
-                    throw new InvalidOperationException("File check failed: " + row.Key + ". Only the supported, unchanged client and SoloStone payload can be used.");
+                    throw new InvalidOperationException(FileProblem(row.Key));
             }
+        }
+        // #186: client.config is the one file another tool rewrites under SoloStone. Name it and the way out;
+        // every other file keeps the generic integrity refusal. The steps stay honest: setup refuses while
+        // SoloStone is installed, so the way back is uninstall (keeping saves) and setup again. The advice is the
+        // tracker exclusion, not setting the file read-only: a read-only client.config only trades one refusal
+        // for update trouble later.
+        static string FileProblem(string key) {
+            if (Safety.Same(key,"client.config"))
+                return "File check failed: client.config, which another tool has changed since setup. Deck trackers such as "
+                    + "Hearthstone Deck Tracker, Firestone or NetEase Toolbox rewrite this file when they run. Restore client.config "
+                    + "and exclude the SoloStone folder in the tracker so it stops rewriting the file, or uninstall SoloStone from Windows Settings "
+                    + "keeping your saves and run setup again, then start SoloStone. Only the supported, unchanged client and SoloStone payload can be used.";
+            return "File check failed: " + key + ". Only the supported, unchanged client and SoloStone payload can be used.";
         }
     }
     [DataContract] public sealed class Payload
@@ -406,14 +423,22 @@ namespace SoloStone
             Hashes.Verify(folder,Files);
         }
     }
+    // install.json's paths are the game's spelling: the plugin reads them inside the game. The native Linux launcher works with Unix paths and
+    // the game sees its Wine prefix's C: drive, so that launcher maps the paths here, where a record is read or written. Unchanged on Windows.
+    public static class RecordPaths
+    {
+        public static Func<string,string> ToDisk=path=>path, FromDisk=path=>path;
+        internal static string Map(string path,Func<string,string> map) => path==null?null:map(path);
+    }
     [DataContract] public sealed class InstallRecord
     {
         public const string Marker=".solostone-client"; public const int CurrentSchema=2;
         [DataMember(Name="schema")] public int Schema;
         [DataMember(Name="installId")] public string InstallId;
-        [DataMember(Name="root")] public string Root;
-        [DataMember(Name="source")] public string Source;
-        [DataMember(Name="clientPath")] public string ClientPath;
+        public string Root, Source, ClientPath;
+        [DataMember(Name="root")] private string DiskRoot { get => RecordPaths.Map(Root,RecordPaths.ToDisk); set => Root=RecordPaths.Map(value,RecordPaths.FromDisk); }
+        [DataMember(Name="source")] private string DiskSource { get => RecordPaths.Map(Source,RecordPaths.ToDisk); set => Source=RecordPaths.Map(value,RecordPaths.FromDisk); }
+        [DataMember(Name="clientPath")] private string DiskClientPath { get => RecordPaths.Map(ClientPath,RecordPaths.ToDisk); set => ClientPath=RecordPaths.Map(value,RecordPaths.FromDisk); }
         [DataMember(Name="clientVersion")] public string ClientVersion;
         [DataMember(Name="releaseVersion")] public string ReleaseVersion;
         [DataMember(Name="files")] public Dictionary<string,string> Files;
@@ -422,7 +447,9 @@ namespace SoloStone
         [DataMember(Name="identityFiles")] public Dictionary<string,string> IdentityFiles;
         public string Client => ClientPath;
         public string Stage => StageOf(ClientPath);
+        public string Backup => BackupOf(ClientPath);
         public static string StageOf(string client) => client+".solostone-staging";
+        public static string BackupOf(string client) => client+".solostone-backup";
         // What a player can really do: setup refuses while an install record exists, so it is always uninstall first. Uninstall needs a readable install record.
         public const string StartOver="Uninstall SoloStone from Windows Settings, keeping your saves, then run setup again.";
         public const string DamagedStep=StartOver+" If it can't be uninstalled, close SoloStone, move its whole folder (your saves are in its saves folder: copy that folder out first, and back afterwards) to an unused sibling folder, and run setup again.";
@@ -444,8 +471,8 @@ namespace SoloStone
             object payload;
             map.TryGetValue("payload",out payload);
             if(payload!=null && !(payload is Dictionary<string,object>)) throw new InvalidOperationException("SoloStone installation record is invalid. No files were removed or launched.");
-            return new InstallRecord { Schema=PlainJson.Int(map,"schema"), InstallId=PlainJson.Str(map,"installId"), Root=PlainJson.Str(map,"root"), Source=PlainJson.Str(map,"source"),
-                ClientPath=PlainJson.Str(map,"clientPath"), ClientVersion=PlainJson.Str(map,"clientVersion"), ReleaseVersion=PlainJson.Str(map,"releaseVersion"),
+            return new InstallRecord { Schema=PlainJson.Int(map,"schema"), InstallId=PlainJson.Str(map,"installId"), Root=RecordPaths.Map(PlainJson.Str(map,"root"),RecordPaths.FromDisk),
+                Source=RecordPaths.Map(PlainJson.Str(map,"source"),RecordPaths.FromDisk), ClientPath=RecordPaths.Map(PlainJson.Str(map,"clientPath"),RecordPaths.FromDisk), ClientVersion=PlainJson.Str(map,"clientVersion"), ReleaseVersion=PlainJson.Str(map,"releaseVersion"),
                 Files=PlainJson.Strings(map,"files"), IdentityFiles=PlainJson.Strings(map,"identityFiles"), Payload=payload==null?null:Payload.FromMap((Dictionary<string,object>)payload) };
         }
         // The copy is self-contained, so the source folder is compared by spelling only. Setup and recovery check that it really exists.

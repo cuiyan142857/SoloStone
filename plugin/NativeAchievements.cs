@@ -276,7 +276,7 @@ internal static class NativeAchievements
     {
         try
         {
-            if (RewardUtils.InitializeRewardItemDataModel(item, TAG_RARITY.INVALID, premium, out string reason)) list.Items.Add(item);
+            if (NativeClientApi.InitializeReward(item, TAG_RARITY.INVALID, premium, out string reason)) list.Items.Add(item);
             else log?.LogWarning("NATIVE_FEATS reward preview skipped " + feat.Id + ": " + reason);
         }
         catch (Exception error) { log?.LogWarning("NATIVE_FEATS reward preview failed " + feat.Id + ": " + error.Message); }
@@ -341,7 +341,7 @@ internal static class NativeAchievements
     private static bool CanOpen(LocalProfile profile) => !active && !disabled && profile != null
         && ReferenceEquals(profile, NativeUIProbe.RewardProfile) && !JournalPopup.s_isShowing
         && !NativeAchievementToast.Active && !NativeRewardUI.BlocksHome && !NativeProfileSelector.BlocksHome
-        && Box.Get() != null && Box.Get().IsInStateWithButtons();
+        && NativeHomeUI.DrawerFeatsVisible(Box.Get());
 
     private static void Ready(int token, WidgetInstance expected)
     {
@@ -358,7 +358,7 @@ internal static class NativeAchievements
 
     internal static void Update()
     {
-        EnableDrawerButton();
+        SyncDrawerButton();
         if (!active) return;
         try
         {
@@ -483,8 +483,18 @@ internal static class NativeAchievements
         {
             switch (eventName)
             {
-                case "BUTTON_CLICKED": Open(); return false;
-                case "SHOW_TOOLTIP": ShowTooltip(__instance); return false;
+                case "BUTTON_CLICKED":
+                    __instance.GetComponent<TooltipZone>()?.HideTooltip();
+                    Open();
+                    return false;
+                case "SHOW_TOOLTIP":
+                    if (UniversalInputManager.Get()?.IsTouchMode() == true || UniversalInputManager.UsePhoneUI || !NativeHomeUI.DrawerFeatsVisible(Box.Get()))
+                    {
+                        __instance.GetComponent<TooltipZone>()?.HideTooltip();
+                        return false;
+                    }
+                    ShowTooltip(__instance);
+                    return false;
                 default: return true;
             }
         }
@@ -540,18 +550,38 @@ internal static class NativeAchievements
     }
 
     private static float nextDrawerCheck;
+    private static Widget lastDrawerWidget;
+    private static bool lastDrawerVisible;
 
-    // Offline the retail Journal widget never receives its data, and its interaction state stays disabled
-    // (Clickable.Active=false). While the drawer shows Feats, keep its own Clickable active.
-    private static void EnableDrawerButton()
+    private static void HideDrawerTooltip(Widget widget)
     {
-        if (disabled || Time.realtimeSinceStartup < nextDrawerCheck) return;
-        nextDrawerCheck = Time.realtimeSinceStartup + 0.5f;
+        if (widget == null) return;
+        foreach (TooltipZone zone in widget.GetComponentsInChildren<TooltipZone>(true)) zone.HideTooltip();
+    }
+
+    // The standalone widget follows the drawer through its closing animation, until Store disappears.
+    private static void SyncDrawerButton()
+    {
+        if (disabled) return;
         try
         {
             Box box = Box.Get();
             var widget = box?.m_journalButtonWidget;
-            if (widget == null || box.m_StoreButton == null || !box.m_StoreButton.gameObject.activeInHierarchy) return;
+            if (widget == null) { lastDrawerWidget = null; return; }
+            bool visible = NativeHomeUI.DrawerFeatsVisible(box);
+            bool changed = widget != lastDrawerWidget || visible != lastDrawerVisible;
+            lastDrawerWidget = widget;
+            lastDrawerVisible = visible;
+            if (!visible)
+            {
+                if (changed) HideDrawerTooltip(widget);
+                if (NativeHomeUI.DrawerFeatsPresent(box)) NativeHomeUI.SyncJournalPosition(box);
+                else if ((widget as WidgetInstance)?.Widget is WidgetTemplate template && !template.IsDesiredHidden)
+                    widget.Hide();
+                return;
+            }
+            if (Time.realtimeSinceStartup < nextDrawerCheck) return;
+            nextDrawerCheck = Time.realtimeSinceStartup + 0.5f;
             foreach (Clickable clickable in widget.GetComponentsInChildren<Clickable>(false))
                 if (!clickable.Active)
                 {

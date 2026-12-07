@@ -16,7 +16,7 @@ namespace SabberStoneCore.Actions
         public static bool IsInternalTag(GameTag tag) => (int)tag >= 31261 && (int)tag <= 31267;
         private const GameTag DreamQualified = (GameTag)31266, DreamCastQualified = (GameTag)31267;
         internal static int ScalarReduction(IPlayable source) => source[ScalarAuraReduction];
-        internal static int? CopyableScalar(Playable source) => source.NativeTags.TryGetValue(ScalarAuraBase, out int value) ? value : source._modifiedCost;
+        internal static int? CopyableScalar(Playable source) => source.NativeTags.TryGetValue(ScalarAuraBase, out int value) ? value : source._costManager?.TransformBaseCost ?? source._modifiedCost;
         public static bool QualifiedHeldDreams(IPlayable source) => source[DreamQualified] != 0;
         public static bool QualifiedDreams(IPlayable source) => source[DreamCastQualified] != 0;
         internal static void ClearHeldQualification(IPlayable source) => source.NativeTags.Remove(DreamQualified);
@@ -110,8 +110,8 @@ namespace SabberStoneCore.Actions
         internal static void CopyMemory(IPlayable source, IPlayable copy)
         {
             if (source.Card.Id == "EDR_846") copy[DreamQualified] = source[DreamQualified];
-            if (!HasManaNumbers(source)) return;
-            foreach (var tag in new[] { LockedMana, DisplayMana, GameTag.TAG_SCRIPT_DATA_NUM_1 }) copy[tag] = source[tag];
+            if (HasManaNumbers(source))
+                foreach (var tag in new[] { LockedMana, DisplayMana, GameTag.TAG_SCRIPT_DATA_NUM_1 }) copy[tag] = source[tag];
             foreach (var operation in ((Playable)source)._costManager?.PersistentOperations()
                 ?? Array.Empty<(SabberStoneCore.Enchants.EffectOperator Operator, int Value)>())
                 Manager((Playable)copy).AddCostEnchantment(operation.Operator, operation.Value);
@@ -167,6 +167,7 @@ namespace SabberStoneCore.Actions
             foreach (long handle in handles) RemoveApplication(source, handle);
             RemoveNumericEnchantments(source);
             source._costManager?.ResetEnchantments();
+            source._explicitCost = null;
             InfinityRules.RecordCost(source, SabberStoneCore.Enchants.EffectOperator.SET, source.Card.Cost);
             RememberScalarSet(source, source.Card.Cost);
             source._modifiedCost = source.Card.Cost - source[ScalarAuraReduction];

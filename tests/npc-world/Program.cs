@@ -16,6 +16,9 @@ internal static class Program
         NpcWorldJson.Parser = text => MiniJSON.Json.Deserialize(text);
         try
         {
+            if (args.Length == 4 && (args[0] == "--classic-bench" || args[0] == "--classic-bench-audit")) {
+                ClassicBench.Run(args[1], args[2], args[3], args[0] == "--classic-bench-audit"); return 0;
+            }
             if (args.Length == 1 && args[0] == "--world")
             {
                 DeckLibrarySuite.Run(); SkillSuite.Run(); QuestSuite.Run(); MistakeTargetSuite.Run();

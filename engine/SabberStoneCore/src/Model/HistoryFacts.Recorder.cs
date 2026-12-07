@@ -101,7 +101,7 @@ namespace SabberStoneCore.Model
 		internal void Died(Minion e, int costAtDeath)
 		{
 			var board=Store.Board(e.Id) ?? throw new InvalidOperationException($"Missing history board-entry annotation: {e.Card.Id} entity={e.Id} zone={e.Zone?.Type} turn={Turn}.");
-			Store.Append(new MinionDiedFact(Seq,Turn,e.Controller.Id,Active,e.Id,Store.Definition(e.Card),e.Card,Original(e),board.Incarnation,board.PlayId,board.PlayedTurn,e.Card.Name=="Treant",costAtDeath,
+			Store.Append(new MinionDiedFact(Seq,Turn,e.Controller.Id,Active,e.Id,Store.Definition(e.Card),e.Card,Original(e),board.Incarnation,board.PlayId,board.PlayedTurn,e.Card.Name=="Treant",costAtDeath,e.HasDeathrattle,
 				e.HistoryDeathSourceId,e.HistoryDeathSourceControllerId,e.PendingHistoryDeathCause,e.HistoryDeathCastId,e.HistoryDeathResolutionId,e.HistoryDeathDamageSequence));
 			Store.RemoveBoard(e.Id);e.ClearHistoryDeathCause();
 		}

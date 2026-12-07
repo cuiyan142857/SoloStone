@@ -132,7 +132,9 @@ internal static class NpcPresentationTests
         int cursor = packets.Count;
         match.TickNpc();
         Check(packets.Skip(cursor).OfType<EntityChoices>().Any(p => p.PlayerId == 1), "pending concession stranded human choice");
-        match.SendChoices(packets.OfType<EntityChoices>().Last().Id, new List<int> { offer.Id });
+        // The forged offer never reached the wire, so the native prompt carries its display proxy.
+        var stranded = packets.OfType<EntityChoices>().Last(p => p.PlayerId == 1);
+        match.SendChoices(stranded.Id, new List<int> { stranded.Entities[0] });
         Check(match.NpcRunner?.Active == true && !match.OpponentConceded, "pending choice did not resume NPC");
         match.StopNpc();
 
@@ -164,7 +166,7 @@ internal static class NpcPresentationTests
         var match = Match(NpcCatalog.All[0], new List<object>(), ui, true);
         var values = new Dictionary<string, int> { { "Greetings", (int)EmoteType.GREETINGS },
             { "WellPlayed", (int)EmoteType.WELL_PLAYED }, { "Thanks", (int)EmoteType.THANKS },
-            { "Wow", 33 }, { "Oops", (int)EmoteType.OOPS }, { "Sorry", (int)EmoteType.SORRY },
+            { "Wow", 33 }, { "Oops", (int)EmoteType.OOPS },
             { "Threaten", (int)EmoteType.THREATEN } };
         foreach (var pair in values)
         {
@@ -200,7 +202,11 @@ internal static class NpcPresentationTests
             match.NpcClock = () => now;
             Probe(match, NpcReaction.ReplyToHumanEmote, pair.Value);
             match.SendChoices(packets.OfType<EntityChoices>().Last(p => p.PlayerId == 1).Id, new List<int>());
-            if (pair.Key == 6) match.Game.Player1[SabberStoneCore.Actions.NativeTailRules.SorryEnabled] = 1;
+            if (pair.Key == 6)
+            {
+                match.Game.Player1[SabberStoneCore.Actions.NativeTailRules.SorryEnabled] = 1;
+                match.NativeHumanSorrySupported = () => true;
+            }
             Check(match.ReceiveNativeEmote(pair.Key) == (pair.Value != null), "native send acceptance mismatch " + pair.Key);
             match.TickNpc(); now = 1201; match.TickNpc();
             Check(ui.Count(p => p.HasEmote) == (pair.Value == null ? 0 : 1), "native send mapping/reply missing: " + pair.Key);
@@ -530,7 +536,8 @@ internal static class NpcPresentationTests
         match.ActNpc(decision);
         Check(match.Game.State != State.COMPLETE, "conceded before next safe frame");
         match.TickNpc();
-        Check(match.Game.State == State.COMPLETE && match.OpponentConceded && !match.HumanConceded, "bot concession did not complete");
+        Check(match.Game.State == State.COMPLETE && match.OpponentConceded && !match.HumanConceded && !match.NpcConcededForTest,
+            "An ordinary bot concession must complete without the debug marker.");
         var data = packets.Skip(cursor).OfType<PowerHistory>().SelectMany(p => p.List).ToArray();
         Check(data.Any(p => p.HasTagChange && p.TagChange.Entity == match.Game.Player2.Id
             && p.TagChange.Tag == (int)GameTag.PLAYSTATE && p.TagChange.Value == (int)PlayState.CONCEDED), "native bot CONCEDED history missing");

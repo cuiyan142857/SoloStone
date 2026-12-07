@@ -63,6 +63,25 @@ internal static class OwnSecretFairnessTests
 
     internal static void Run()
     {
+        foreach (SabberStoneCore.Config.GenerationFormat format in Enum.GetValues(typeof(SabberStoneCore.Config.GenerationFormat)))
+        {
+            var pool = FairBotState.TrackerSecretPool(format, CardClass.MAGE, "HERO_08").ToArray();
+            bool catalogAvailable = format != SabberStoneCore.Config.GenerationFormat.Classic || Cards.All.Any(c => c.Id == "VAN_EX1_287");
+            DriverTests.Check((pool.Length > 0) == catalogAvailable && pool.All(card => card.Class == CardClass.MAGE && card.IsSecret && card.Power?.Trigger != null), "tracker only offers functioning class Secrets: " + format);
+            DriverTests.Check(pool.All(card => format == SabberStoneCore.Config.GenerationFormat.Classic
+                ? Cards.IsFormatLegal(card, FormatType.FT_CLASSIC) : !card.Id.StartsWith("VAN_")), "tracker Classic isolation: " + format);
+            if (format == SabberStoneCore.Config.GenerationFormat.Standard)
+                DriverTests.Check(pool.All(card => SabberStoneCore.CardSets.Client.StandardSets.CollectibleIds.Contains(card.Id)), "tracker Standard rotation");
+        }
+        var bossClasses = FairBotState.TrackerSecretPool(SabberStoneCore.Config.GenerationFormat.Wild, CardClass.HUNTER, "LOOTA_BOSS_48h").Select(c => c.Class).Distinct().ToHashSet();
+        DriverTests.Check(bossClasses.SetEquals(new[] { CardClass.HUNTER, CardClass.PALADIN, CardClass.MAGE, CardClass.ROGUE }), "tracker Trapped Room class pool");
+        var brandlemar = FairBotState.TrackerSecretPool(SabberStoneCore.Config.GenerationFormat.Wild, CardClass.SHAMAN, "LOOTA_BOSS_35h").Select(c => c.Id).ToArray();
+        DriverTests.Check(brandlemar.Contains("EX1_287"), "tracker Elder Brandlemar includes Counterspell");
+        var flareGame = Build(2, IceBarrier);
+        var victim = flareGame.CurrentPlayer.Opponent.SecretZone.Single();
+        var flare = Entity.FromCard(flareGame.CurrentPlayer, Cards.FromId("EX1_544"), zone: flareGame.CurrentPlayer.HandZone);
+        DriverTests.Check(flareGame.Process(PlayCardTask.Spell(flareGame.CurrentPlayer, flare)) && victim.Zone.Type == Zone.GRAVEYARD
+            && victim[GameTag.REVEALED] == 0, "Flare removes the hidden slot without a public Secret reveal");
         Sabotage();
         AuditReproTests.Audit20261031_C4_ReplyPreservesKnownSecretOutcome();
         foreach (var id in new[] { IceBarrier, Counterspell, HumanSecret, OtherHumanSecret })

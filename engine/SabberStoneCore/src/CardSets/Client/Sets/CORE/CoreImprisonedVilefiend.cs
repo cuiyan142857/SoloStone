@@ -22,6 +22,8 @@ namespace SabberStoneCore.CardSets.Client.Sets
             card.Tags[(GameTag)1652] = 1;
             card.Tags[(GameTag)1413] = 56820;
             card.Tags[(GameTag)858] = 56820;
+            // Vilefiend displays its two-turn timer on the minion itself.
+            card.Dormant = new DormantDefinition(2, null);
         }
     }
 }

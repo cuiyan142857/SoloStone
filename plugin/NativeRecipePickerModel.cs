@@ -18,11 +18,22 @@ internal sealed class NativeRecipeTemplates
 
     internal List<CollectionManager.TemplateDeck> ForClass(IEnumerable<string> owned, FormatType format, TAG_CLASS heroClass)
     {
-        if (format != FormatType.FT_WILD && format != FormatType.FT_STANDARD) return new List<CollectionManager.TemplateDeck>();
+        if (format != FormatType.FT_WILD && format != FormatType.FT_STANDARD && format != FormatType.FT_CLASSIC)
+            return new List<CollectionManager.TemplateDeck>();
+        bool wantClassic = format == FormatType.FT_CLASSIC;
         var entitlements = new HashSet<string>(owned, StringComparer.Ordinal);
-        return recipes.Where(recipe => entitlements.Contains(recipe.Id) && recipe.Class == heroClass.ToString())
+        return recipes.Where(recipe => recipe.IsClassic == wantClassic && entitlements.Contains(recipe.Id) && recipe.Class == heroClass.ToString())
             .Select(recipe => templates[recipe.Id]).ToList();
     }
+
+    internal static List<CollectionManager.TemplateDeck> MergeClassicTemplates(
+        IReadOnlyList<CollectionManager.TemplateDeck> ownedShop,
+        IReadOnlyList<CollectionManager.TemplateDeck> vanilla,
+        int maxSlots = 3) =>
+        (ownedShop ?? Enumerable.Empty<CollectionManager.TemplateDeck>())
+            .Concat(vanilla ?? Enumerable.Empty<CollectionManager.TemplateDeck>())
+            .Take(Math.Max(0, maxSlots))
+            .ToList();
 
     internal DeckRecipe Recipe(CollectionManager.TemplateDeck template) => template == null ? null
         : recipes.FirstOrDefault(recipe => ReferenceEquals(templates[recipe.Id], template));
@@ -43,7 +54,8 @@ internal sealed class NativeRecipeTemplates
         RuneType[] runes = NativeDeckRunes.Order(recipe.Hero, cards);
         var result = new CollectionManager.TemplateDeck {
             m_id = id, m_deckTemplateId = id, m_class = (TAG_CLASS)Enum.Parse(typeof(TAG_CLASS), recipe.Class),
-            m_title = recipe.Name, m_description = recipe.Preview, m_formatType = FormatType.FT_STANDARD,
+            m_title = recipe.Name, m_description = recipe.Preview,
+            m_formatType = recipe.IsClassic ? FormatType.FT_CLASSIC : FormatType.FT_STANDARD,
             m_isStarterDeck = false, m_rune1 = runes[0], m_rune2 = runes[1], m_rune3 = runes[2]
         };
         foreach (var row in recipe.Cards) result.m_cardIds.Add(row.Id, row.Count);
@@ -57,12 +69,12 @@ internal sealed class NativeRecipeTemplates
     {
         if (recipe == null || !library.Recipes.Contains(recipe) || !owned.Contains(recipe.Id, StringComparer.Ordinal))
             throw new InvalidOperationException("Recipe is not owned or no longer available.");
-        if (draft == null || draft.Hero != recipe.Hero)
+        if (draft == null || draft.Hero != recipe.Hero || (draft.Format == LocalProfile.ClassicFormat) != recipe.IsClassic)
             throw new InvalidOperationException("Recipe does not match the current draft.");
         var built = library.BuildDeck(recipe, ownedCount).Deck;
         var result = new LocalCustomDeck {
             Id = draft.Id, SortOrder = draft.SortOrder, Name = built.Name, Hero = built.Hero,
-            Cards = built.CardIds, SourceRecipeId = recipe.Id,
+            Format = draft.Format, Cards = built.CardIds, SourceRecipeId = recipe.Id,
             Sideboards = built.Sideboards.Select(board => new LocalSideboard { Source = board.Key, Cards = board.Value.ToList() }).ToList()
         };
         LocalCrafting.AssignOwnedPremiums(result, ownedVersion ?? ((id, premium) => premium == 0 ? ownedCount(id) : 0), true);

@@ -67,7 +67,7 @@ internal static partial class PinnedReplayEngineProof
 
     // The final state and the random-number state. The power history is not in it: every presentation fix moved it.
     internal static string Fingerprint(SabberStoneCore.Model.Game game) =>
-        Canonical.Sha(Canonical.State(game) + Canonical.Value(game.Random.CaptureState()));
+        Canonical.Sha(Canonical.RecordedState(game) + Canonical.Value(game.Random.CaptureState()));
 
     private static void Replay(PinnedReplay replay)
     {

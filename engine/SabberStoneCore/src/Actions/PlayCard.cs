@@ -38,15 +38,14 @@ namespace SabberStoneCore.Actions
 				if (EitherSideRules.Supports(source.Card) && !EitherSideRules.Valid(c, source, target, zonePosition, chooseOne)) return false;
 				if (!ImbueRules.CanPlay(c, source.Card)) return false;
                 // Options may be retained with skipPrePhase; revalidate the shared area before payment.
-                if (source.Card.IsSecret && c.SecretZone.ModernQuests.Count != 0 && c.SecretZone.IsFull) return false;
-                if (source.Card.IsQuest && (QuestDefinition.TryGet(source.Card.AssetId, out _) || c.SecretZone.ModernQuests.Count != 0)
-                    && !QuestRules.CanInstall(c, source.Card)) return false;
+                if (source is Spell zoneSpell && !c.SecretZone.CanPlay(zoneSpell)) return false;
                 if (PrepareRules.BlocksPlay(source)) return false;
                 if (PlayLockRules.BlocksPlay(source)) return false;
                 if (target != null && !(target is ICharacter) &&
                     !LocationRules.TargetsLocations(source.Card)) return false;
                 if (LocationRules.TargetsLocations(source.Card) &&
                     !LocationRules.ValidPlayTarget(c, source.Card, target)) return false;
+				if (GetPlayBranch(source, chooseOne) == null) return false;
 				using var resolution = c.Game.Resolution.Sequence(ResolutionKind.PlayCard, c.Game, source);
 				// Preplay Phase : check the given source is playable
 				if (!skipPrePhase)
@@ -215,8 +214,8 @@ namespace SabberStoneCore.Actions
 					return false;
 				}
 
-				// set choose one option
-				IPlayable subSource = chooseOne > 0 && source[GameTag.CHOOSE_BOTH] == 0 && !EitherSideRules.Supports(source.Card) ? source.ChooseOnePlayables[chooseOne - 1] : source;
+				IPlayable subSource = GetPlayBranch(source, chooseOne);
+				if (subSource == null) return false;
 
 				// check if we can play this card and the target is valid
 				if (!source.IsPlayableByPlayer || !subSource.IsPlayableByCardReq || !(LocationRules.TargetsLocations(subSource.Card)
@@ -228,6 +227,13 @@ namespace SabberStoneCore.Actions
 
 				return true;
 			};
+
+		private static IPlayable GetPlayBranch(IPlayable source, int chooseOne)
+		{
+			if (!source.ChooseOne || UsesChooseBoth(source) || EitherSideRules.Supports(source.Card)) return source;
+			var branches = source.ChooseOnePlayables;
+			return branches != null && chooseOne >= 1 && chooseOne <= branches.Length ? branches[chooseOne - 1] : null;
+		}
 
         public static Func<Controller, IPlayable, bool> PayPhase
             => (c, source) => CostRules.CommitPayment(c, source, CostRules.Quote(c, source));
@@ -272,13 +278,13 @@ namespace SabberStoneCore.Actions
 				c.SetasideZone.Add(oldHero);
 				//oldHero[GameTag.REVEALED] = 1;
 				//c[GameTag.HERO_ENTITY] = hero.Id;
-				hero.Weapon = oldHero.Weapon;
 				c.SetasideZone.Add(oldHero.HeroPower);
 				hero.HeroPower = (HeroPower) Entity.FromCard(c, Cards.GetHeroPower(hero.Card[GameTag.HERO_POWER]),
                     new EntityData { [GameTag.CREATOR] = hero.Id });
 				HeroSwapRules.ActivateHeroPowerTrigger(hero);
 
 				c.Hero = hero;
+                hero.InheritWeapon(oldHero);
                 c.HeroId = hero.Id;
                 PlayerboundHeroTags.Give(hero, playerbound);
                 CorpseRules.CarryPlayerDeathrattle(oldHero, hero);
@@ -542,6 +548,17 @@ namespace SabberStoneCore.Actions
 
         }
 
+        // Private tag so a spell suspended by a choice keeps its original target's allegiance.
+        internal const GameTag FriendlyMinionSpellTarget = (GameTag)32123;
+
+        private static void CaptureFriendlyMinionSpellTarget(Spell spell, ICharacter target)
+        {
+            if (target is Minion && target.Controller == spell.Controller)
+                spell[FriendlyMinionSpellTarget] = target.Id;
+            else
+                spell.NativeTags.Remove(FriendlyMinionSpellTarget);
+        }
+
 		public static Func<Controller, Game, Spell, ICharacter, int, bool> PlaySpell
 			=> delegate (Controller c, Game game, Spell spell, ICharacter target, int chooseOne)
 			{
@@ -581,6 +598,8 @@ namespace SabberStoneCore.Actions
 				// check the spell is countered
 				if (spell.IsCountered)
 				{
+						// The spell never landed on its target, so a Djinni of Zephyrs must not see a friendly-minion target.
+						spell.NativeTags.Remove(FriendlyMinionSpellTarget);
 					OutcastRules.Clear(spell);
                     CardSets.Client.Sets.DragonSoulShattered.Finish(spell);
                     RepeatRules.Clear(spell);
@@ -609,6 +628,7 @@ namespace SabberStoneCore.Actions
 						}
 					}
 
+                    CaptureFriendlyMinionSpellTarget(spell, target);
                     var recipe = (spell.Power?.PowerTask as DecisionSpellTask)?.Recipe;
                     if (recipe != null || handProgress.Length != 0 || !spell.IsSecret && !spell.IsQuest)
                     {
@@ -652,6 +672,7 @@ namespace SabberStoneCore.Actions
 					game.TaskQueue.EndEvent();
 				}
 
+                spell.NativeTags.Remove(FriendlyMinionSpellTarget);
 				c.NumSpellsPlayedThisGame++;
 				if (spell.IsSecret)
 					c.NumSecretsPlayedThisGame++;
@@ -668,6 +689,9 @@ namespace SabberStoneCore.Actions
 
 				if (game.History)
 					weapon[GameTag.ZONE] = (int) Zone.PLAY;
+
+				// Native weapon plays predict position 0, as spell and hero plays do; retaining the hand slot leaves prediction history unmatched.
+				weapon.ZonePosition = -1;
 
 				// - OnPlay Phase --> OnPlay Trigger (Illidan)
 				//   (death processing, aura updates)
@@ -705,8 +729,12 @@ namespace SabberStoneCore.Actions
 				using (game.Resolution.Enter(ResolutionKind.Battlecry))
 				{
 					game.TaskQueue.StartEvent();
-					weapon.ActivateTask(PowerActivation.POWER, target, chooseOne);
-					if (c.ExtraBattlecry && weapon.Card[GameTag.BATTLECRY] == 1)
+					// A Combo weapon (Perdition's Blade) replaces its Battlecry when Combo is active, as spells and minions do.
+					var activation = weapon.Combo && c.IsComboActive ? PowerActivation.COMBO : PowerActivation.POWER;
+					if (activation == PowerActivation.COMBO) game.Facts.ComboActivated(weapon);
+					weapon.ActivateTask(activation, target, chooseOne);
+					// An extra Battlecry repeats the base power only; the Combo replacement is never doubled.
+					if (activation == PowerActivation.POWER && c.ExtraBattlecry && weapon.Card[GameTag.BATTLECRY] == 1)
 						weapon.ActivateTask(PowerActivation.POWER, target, chooseOne);
 					game.ProcessTasks();
 					game.TaskQueue.EndEvent();

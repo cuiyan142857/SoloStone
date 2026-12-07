@@ -164,7 +164,8 @@ internal static class SetAuraOverlapProof
             game = B14H1StatsProof.NewGame(history);
             player = game.Player1;
             target = Summon(player, "CS2_182");
-            target.NumAttacksThisTurn = 1; target.IsExhausted = true;
+            End(game); End(game);
+            Attack(game, target, player.Opponent.Hero);
             var windfury = new Effect(GameTag.WINDFURY, EffectOperator.SET, 1);
             windfury.ApplyAuraTo(target, 11); windfury.ApplyAuraTo(target, 22);
             Check(target.HasWindfury && !target.IsExhausted, "Windfury aura grants second attack");
@@ -188,7 +189,8 @@ internal static class SetAuraOverlapProof
             player.Hero.Armor = 7;
             Play(game, player, "LOOT_044");
             Play(game, player, "LOOT_044");
-            Check(player.Hero.AttackDamage == 7, "replacing legacy Bladed Gauntlet retains adaptive SET Attack");
+            Check(player.Hero.Weapon.AttackDamage == 7 && player.Hero.AttackDamage == 7,
+                "replacing legacy Bladed Gauntlet grants Armor Attack once");
         }
         foreach (bool history in new[] { false, true })
         {

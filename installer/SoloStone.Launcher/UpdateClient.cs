@@ -16,7 +16,8 @@ namespace SoloStone
     // Never follows redirects itself. sink==null buffers into Body. Must stop at maxBytes.
     public interface IHttp { HttpReply Get(Uri url,long maxBytes,Stream sink,CancellationToken cancel); }
 #pragma warning disable SYSLIB0014 // net48 launcher; HttpClient adds nothing here.
-    // Plain requests: no cookies, credentials, proxy or telemetry, and no connection stays open.
+    // Plain requests: no cookies, credentials or telemetry, and no connection stays open. The system proxy,
+    // when Windows has one, is transport only (#284): host pinning and HTTPS still decide every URL.
     public static class Tls
     {
         // Windows picks: TLS 1.2 everywhere supported, 1.3 where this Windows has it. Asking for 1.3 by name can fail where it has not.
@@ -27,23 +28,51 @@ namespace SoloStone
         // For the update line in the launcher window. Play is never affected.
         public static string Describe(Exception error) {
             var web=error as WebException;
-            if(web!=null) // A WebException is an InvalidOperationException too, and its own text is .NET's, not ours.
-                return web.Status==WebExceptionStatus.SecureChannelFailure || web.Status==WebExceptionStatus.TrustFailure
-                    ?"Windows could not make a secure connection to GitHub. Check the system clock and any security software."
-                    :"The network or GitHub is not reachable.";
+            if(web!=null) { // A WebException is an InvalidOperationException too, and its own text is .NET's, not ours.
+                if(web.Status==WebExceptionStatus.SecureChannelFailure || web.Status==WebExceptionStatus.TrustFailure)
+                    return "Windows could not make a secure connection to GitHub. Check the system clock and any security software.";
+                if(web.Status==WebExceptionStatus.ProxyNameResolutionFailure)
+                    return "The system proxy could not be reached. Check Windows proxy settings, then try again.";
+                var refused=web.Response as HttpWebResponse;
+                if(refused!=null && (int)refused.StatusCode==407)
+                    return ProxySignInRequired;
+                return "The network or GitHub is not reachable.";
+            }
             if(error is InvalidOperationException) return error.Message;
             if(error is IOException || error is UnauthorizedAccessException) return "A file could not be written. Check available space on this drive.";
             return "The network or GitHub is not reachable.";
         }
+        // The proxy answered 407: it wants a sign-in SoloStone never sends. One sentence for both shapes it
+        // arrives in: a WebException from the transport, and the HttpReply WebHttp.Get returns for it.
+        public const string ProxySignInRequired="The system proxy refused the update check without a sign-in (407). Download the update from the SoloStone releases page, or exempt SoloStone in the proxy.";
     }
     public sealed class WebHttp : IHttp
     {
+        // #284: the machine's own system web proxy (WinInet settings, per user) is honoured when one is set, so
+        // players behind a proxy can update. The proxy is transport only: every URL still has to pass
+        // UpdateClient.Allowed (HTTPS, default port, pinned GitHub hosts) before a request is made, and no
+        // credentials are ever offered to the proxy or the site. A loopback URL (the lab mock) stays direct.
+        internal static IWebProxy SystemProxy(Uri url) {
+            try {
+#if SOLOSTONE_TEST_HOOKS
+                // The same loopback predicate UpdateClient.AllowedTestUrl uses (127.0.0.1, localhost, [::1]):
+                // the lab mock stays direct, whatever spelling it was given. A release build never sees a
+                // loopback URL (every one is a pinned HTTPS GitHub host), so this lives with the hook.
+                if(url.IsLoopback) return null;
+#endif
+                return WebRequest.GetSystemWebProxy();
+            } catch(InvalidOperationException) { return null; }
+        }
+        internal static void Prepare(HttpWebRequest request) {
+            request.Method="GET"; request.AllowAutoRedirect=false; request.UserAgent=UpdateClient.UserAgent; request.CookieContainer=null;
+            request.Credentials=null; request.UseDefaultCredentials=false; request.PreAuthenticate=false;
+            request.Proxy=SystemProxy(request.RequestUri); request.KeepAlive=false;
+            request.Timeout=15000; request.ReadWriteTimeout=30000; request.AutomaticDecompression=DecompressionMethods.None;
+        }
         public HttpReply Get(Uri url,long maxBytes,Stream sink,CancellationToken cancel) {
             Tls.Allow(value=>ServicePointManager.SecurityProtocol=value);
             var request=(HttpWebRequest)WebRequest.Create(url);
-            request.Method="GET"; request.AllowAutoRedirect=false; request.UserAgent=UpdateClient.UserAgent; request.CookieContainer=null;
-            request.Credentials=null; request.UseDefaultCredentials=false; request.PreAuthenticate=false; request.Proxy=null; request.KeepAlive=false;
-            request.Timeout=15000; request.ReadWriteTimeout=30000; request.AutomaticDecompression=DecompressionMethods.None;
+            Prepare(request);
             using(cancel.Register(request.Abort)) {
                 HttpWebResponse response;
                 try { response=(HttpWebResponse)request.GetResponse(); }
@@ -115,6 +144,9 @@ namespace SoloStone
                 catch(WebException) { cancel.ThrowIfCancellationRequested(); throw; }
                 cancel.ThrowIfCancellationRequested();
                 if(reply.Status==200) return reply;
+                // 407 arrives here as a reply, not a WebException, so Tls.Describe never saw it: name the proxy
+                // sign-in plainly instead of "Update server answered 407".
+                if(reply.Status==407) throw new InvalidOperationException(Tls.ProxySignInRequired);
                 if(reply.Status!=301 && reply.Status!=302 && reply.Status!=303 && reply.Status!=307 && reply.Status!=308)
                     throw new InvalidOperationException("Update server answered "+reply.Status+".");
                 if(hops==MaxRedirects || string.IsNullOrEmpty(reply.Location) || !Uri.TryCreate(url,reply.Location,out Uri next))

@@ -64,7 +64,8 @@ internal static class HeraldProof
             Check(copied.BaseHealth == first.BaseHealth && copied[HeraldRules.RealizedFactor] == 1, "copy does not reapply current tier");
             copied.Silence(); g.DeathProcessingAndAuraUpdate();
             Check(copied.AttackDamage - (copied.AuraEffects?.ATK ?? 0) == copied.Card.ATK && copied.BaseHealth == copied.Card.Health
-                && copied[GameTag.TAG_SCRIPT_DATA_NUM_1] == 0 && HeraldRules.Count(p) == before, "Silence removes scaling without clearing progression");
+                && copied[GameTag.TAG_SCRIPT_DATA_NUM_1] == copied.Card[GameTag.TAG_SCRIPT_DATA_NUM_1]
+                && HeraldRules.Count(p) == before, "Silence restores printed stats and text while preserving progression");
             var transformed = (Minion)Generic.ChangeEntityBlock(p, first, Cards.FromId("CS2_182"), true);
             Check(transformed[HeraldRules.RealizedFactor] == 0 && transformed[GameTag.TAG_SCRIPT_DATA_NUM_1] == 0
                 && HeraldRules.Count(p) == before, "transform clears Soldier state and never Heralds");

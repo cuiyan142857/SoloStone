@@ -12,6 +12,9 @@ internal static partial class NativeMatchmaking
     private static ManualLogSource log;
     private static MethodInfo showPopup, loadPopup;
     private static MatchingPopupDisplay popup;
+    private static readonly FieldInfo classicPewter = AccessTools.Field(typeof(MatchingPopupDisplay), "m_classicPewter");
+    private static readonly FieldInfo wildVines = AccessTools.Field(typeof(MatchingPopupDisplay), "m_wildVines");
+    private static bool classicQueue;
     private static bool available, active, preloadHooked;
     private static float shownAt, readyAt;
     public static bool Visible => active;
@@ -34,6 +37,8 @@ internal static partial class NativeMatchmaking
                 prefix: new HarmonyMethod(typeof(NativeMatchmaking), nameof(AllowHide)));
             harmony.Patch(Required(typeof(MatchingPopupDisplay), "OnGameplaySceneLoaded"),
                 postfix: new HarmonyMethod(typeof(NativeMatchmaking), nameof(GameplayLoaded)));
+            if (ClassicCompatibility.Enabled && ClassicCompatibility.Decorations) harmony.Patch(Required(typeof(MatchingPopupDisplay), "ShowPopup"),
+                postfix: new HarmonyMethod(typeof(NativeMatchmaking), nameof(ShowClassicTrim)));
             available = true;
         }
         catch (Exception error) { log.LogWarning("LOCAL_MATCHMAKING fallback: native hooks unavailable " + error); }
@@ -81,7 +86,7 @@ internal static partial class NativeMatchmaking
         }
     }
 
-    public static void Begin()
+    public static void Begin(bool classic)
     {
         if (!available || active) return;
         HookPreload();
@@ -90,6 +95,7 @@ internal static partial class NativeMatchmaking
         var preloaded = Preload("queue");
         shownAt = Time.realtimeSinceStartup;
         readyAt = -1;
+        classicQueue = classic;
         active = true;
         try
         {
@@ -151,6 +157,13 @@ internal static partial class NativeMatchmaking
         if (!Owns(__instance) || readyAt >= 0) return;
         readyAt = Time.realtimeSinceStartup;
         log.LogInfo("LOCAL_MATCHMAKING gameplay ready after " + (readyAt - shownAt) + " seconds");
+    }
+
+    private static void ShowClassicTrim(MatchingPopupDisplay __instance)
+    {
+        if (!Owns(__instance) || !classicQueue) return;
+        ((GameObject)wildVines.GetValue(__instance))?.SetActive(false);
+        ((GameObject)classicPewter.GetValue(__instance))?.SetActive(true);
     }
 
     private static bool AllowHide(MatchingPopupDisplay __instance) => !Owns(__instance) || CanHide();

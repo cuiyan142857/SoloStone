@@ -18,6 +18,7 @@ using SabberStoneCore.Auras;
 using SabberStoneCore.Enchants;
 using SabberStoneCore.Conditions;
 using SabberStoneCore.Enums;
+using SabberStoneCore.Kettle;
 using SabberStoneCore.Model;
 using SabberStoneCore.Model.Entities;
 using SabberStoneCore.Tasks;
@@ -282,22 +283,15 @@ namespace SabberStoneCore.CardSets
 			// PlayReq:
 			// - REQ_NUM_MINION_SLOTS = 1
 			// --------------------------------------------------------
-			cards.Add("ICC_829p", new CardDef(new[] {"ICC_829t2","ICC_829t3","ICC_829t4","ICC_829t5"}, new Dictionary<PlayReq, int>() {{PlayReq.REQ_NUM_MINION_SLOTS,1}}, new Power
+			string[] horsemen = { "ICC_829t2", "ICC_829t3", "ICC_829t4", "ICC_829t5" };
+			cards.Add("ICC_829p", new CardDef(horsemen, new Dictionary<PlayReq, int>() {{PlayReq.REQ_NUM_MINION_SLOTS,1}}, new Power
 			{
 				PowerTask = SpecificTask.TotemicCall,
 				Trigger = new Trigger(TriggerType.AFTER_SUMMON)
 				{
 					TriggerSource = TriggerSource.FRIENDLY,
-					Condition = new SelfCondition(p =>
-					{
-						if (p.Controller.BoardZone.Count < 4)
-							return false;
-						string[] boards = p.Controller.BoardZone.Select(m => m.Card.Id).OrderBy(x => x).ToArray();
-						for (int i = 0; i < boards.Length - 3; i++)
-							if (boards[i] == "ICC_829t2")
-								return boards[i + 3] == "ICC_829t5";
-						return false;
-					}),
+					Condition = new SelfCondition(p => p.Controller.BoardZone.CountExceptUntouchables >= 4
+						&& horsemen.All(id => p.Controller.BoardZone.AnyInteractable(m => m.Card.Id == id))),
 					SingleTask = new DestroyTask(EntityType.OP_HERO)
 				}
 			}));
@@ -1057,8 +1051,8 @@ namespace SabberStoneCore.CardSets
 			// --------------------------------------------------------
 			cards.Add("ICC_825", new CardDef(new Power
 			{
-				DeathrattleTask = ComplexTask.SummonRandomMinionThatDied(SelfCondition.IsRace(Race.BEAST))
-			}));
+				DeathrattleTask = ComplexTask.SummonRandomMinionThatDied(Race.BEAST)
+			}) { Configure = card => card.ConsumesHistory = true });
 
 			// ----------------------------------------- SPELL - HUNTER
 			// [ICC_049] Toxic Arrow - COST:2
@@ -1269,8 +1263,8 @@ namespace SabberStoneCore.CardSets
 				Trigger = new Trigger(TriggerType.AFTER_PLAY_MINION)
 				{
 					SingleTask = ComplexTask.Create(
-						new ConditionTask(EntityType.SOURCE, SelfCondition.IsHandFull),
-						new FlagTask(false, ComplexTask.Secret(
+						new ConditionTask(EntityType.EVENT_SOURCE, new SelfCondition(p => p.Zone?.Type == Zone.PLAY)),
+						new FlagTask(true, ComplexTask.SecretWithHandSpace(
 							new CopyTask(EntityType.EVENT_SOURCE, Zone.HAND, 2))))
 				}
 			}));
@@ -1714,7 +1708,7 @@ namespace SabberStoneCore.CardSets
 			cards.Add("ICC_213", new CardDef(new Dictionary<PlayReq, int>() {{PlayReq.REQ_FRIENDLY_MINION_DIED_THIS_GAME,0},{PlayReq.REQ_NUM_MINION_SLOTS,1}}, new Power
 			{
 				PowerTask = new DiscoverTask(DiscoverType.DIED_THIS_GAME)
-			}));
+			}) { Configure = card => card.ConsumesHistory = true });
 
 			// ----------------------------------------- SPELL - PRIEST
 			// [ICC_235] Shadow Essence - COST:6
@@ -2380,9 +2374,18 @@ namespace SabberStoneCore.CardSets
 					{
 						// 14 total waves (C: wiki.gg/wiki/Defile; independent E tests: HearthPwn 199710).
 						int waves = p[defileWaves] + 1;
-						if (waves < 14 && p.Game.DeadMinions.Count > 0)
+						if (waves < ComplexTask.DeathTriggeredDamageWaveLimit && p.Game.DeadMinions.Count > 0)
 						{
 							p.NativeTags[defileWaves] = waves;
+							// The native POWER blocks can finish before their hits have read visibly.
+							// Hold this wave before the next block starts with its death processing.
+							if (p.Game.History)
+								p.Game.PowerHistory.Add(new PowerHistoryMetaData
+								{
+									Type = MetaDataType.ARTIFICIAL_PAUSE,
+									Data = 350,
+									Info = new List<int>()
+								});
 							return true;
 						}
 						// Clone-safe private state lasts only through this invocation, including effect casts.
@@ -2925,12 +2928,17 @@ namespace SabberStoneCore.CardSets
 			// --------------------------------------------------------
 			cards.Add("ICC_098", new CardDef(new Power
 			{
-				PowerTask = ComplexTask.Create(
-					new IncludeTask(EntityType.GRAVEYARD),
-					new FilterStackTask(SelfCondition.IsDeathrattleMinion),
-					new RandomTask(1, EntityType.STACK),
-					new CopyTask(EntityType.STACK, Zone.HAND))
-			}));
+				PowerTask = new CustomTask((g, c, s, t, stack) =>
+                {
+                    if (c.HandZone.IsFull) return;
+                    var deaths = ComplexTask.PickDeathrattles(c, 1);
+                    if (deaths.Length == 0) return;
+                    var copy = Entity.FromCard(c, deaths[0].Definition.ReadDefinition(),
+                        new EntityData { [GameTag.DISPLAYED_CREATOR] = s.Id });
+                    PayloadRules.MarkCopy(c, copy);
+                    Generic.AddHandPhase(c, copy);
+                })
+			}) { Configure = card => card.ConsumesHistory = true });
 
 			// --------------------------------------- MINION - NEUTRAL
 			// [ICC_099] Ticking Abomination - COST:4 [ATK:5/HP:6]

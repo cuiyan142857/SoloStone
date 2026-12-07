@@ -87,24 +87,10 @@ internal static class NativeAchievementToast
             step.PresentDeferred(profile, pending, () => { }, () => retryAt = Time.realtimeSinceStartup + 2f);
             return;
         }
-        string expectedId = profile?.PendingNonMatchAchievementNoticeId;
-        if (expectedId == null) return;
-        if (!NativeUIProbe.AchievementToastContextReady) return;
-        if (expectedId != "the-complete-works")
-        {
-            log?.LogWarning("NATIVE_ACHIEVEMENT_NOTICE unsupported=" + expectedId);
-            retryAt = Time.realtimeSinceStartup + 5f;
-            return;
-        }
-        LocalAchievementGrantReceipt[] grants = profile.Achievements.Grants
-            .Where(grant => grant.AchievementId == expectedId).ToArray();
-        if (grants.Length != 1)
-        {
-            log?.LogWarning("NATIVE_ACHIEVEMENT_NOTICE grant-count=" + grants.Length + ";id=" + expectedId);
-            retryAt = Time.realtimeSinceStartup + 5f;
-            return;
-        }
-        step.PresentNotice(profile, expectedId, grants[0], () => {
+        if (!NativeUIProbe.AchievementToastContextReady
+            || !(profile?.PendingNonMatchAchievementNotice is LocalAchievementGrantReceipt notice)) return;
+        string expectedId = notice.AchievementId;
+        step.PresentNotice(profile, expectedId, notice, () => {
             try
             {
                 if (!ReferenceEquals(profile, NativeUIProbe.RewardProfile))

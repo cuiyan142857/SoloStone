@@ -16,16 +16,32 @@ namespace CoreLegacy;
 internal static class BladedGauntletProof
 {
     internal static void Run() => StandardSetsProof.Case("CORE_LOOT_044", (g, p, id) => {
+        CheckRules(g, p, id);
+        var legacy = HeroDivineShieldProof.NewGame(history: true);
+        CheckRules(legacy, legacy.Player1, "LOOT_044");
+    }, legacyPoolMember: true);
+
+    private static void CheckRules(Game g, Controller p, string id)
+    {
         var enemy = Summon(p.Opponent, "CS2_182"); p.Opponent.Hero.Armor = 11;
         Play(g, p, id); g.DeathProcessingAndAuraUpdate();
         Core2026Proof.Check(p.Hero.Weapon.AttackDamage == 0 && p.Hero.AttackDamage == 0 && !p.Options().Any(t => t.PlayerTaskType == PlayerTaskType.HERO_ATTACK), "zero Armor gives zero Attack");
-        p.Hero.Armor = 5; g.DeathProcessingAndAuraUpdate();
+        Play(g, p, "CS2_074");
+        Core2026Proof.Check(p.Hero.Weapon[GameTag.ATK] == 0 && p.Hero.AttackDamage == 0, "Deadly Poison cannot grant Attack at zero Armor");
+        var corsair = Add(p, "NEW1_022");
+        Core2026Proof.Check(corsair.Cost == 4, "Dread Corsair uses zero weapon Attack");
+        p.Hero.Armor = 5;
+        Core2026Proof.Check(p.Hero.Weapon[GameTag.ATK] == 5, "effective weapon tag follows Armor immediately");
+        g.DeathProcessingAndAuraUpdate();
+        Core2026Proof.Check(corsair.Cost == 0, "Dread Corsair discounts by weapon Attack");
         Core2026Proof.Check(p.Hero.Weapon.AttackDamage == 5 && p.Hero.AttackDamage == 5 && p.Hero.Weapon.Durability == 2 && p.Options().Any(t => t.PlayerTaskType == PlayerTaskType.HERO_ATTACK && t.Target?.Id == enemy.Id)
             && !p.Options().Any(t => t.PlayerTaskType == PlayerTaskType.HERO_ATTACK && t.Target is Hero) && p.Opponent.Hero.AttackDamage == 0, "five Armor attacks minions, not heroes; enemy unaffected");
         Play(g, p, "CS2_105");
         Core2026Proof.Check(p.Hero.AttackDamage == 9 && p.Hero.Weapon.AttackDamage == 5, "Heroic Strike adds four hero Attack independently of weapon Armor Attack");
         Play(g, p, "CS2_074");
         Core2026Proof.Check(p.Hero.AttackDamage == 9 && p.Hero.Weapon.AttackDamage == 5, "weapon Attack stays equal to Armor after Deadly Poison");
+        var raider = (Minion)Play(g, p, "NEW1_018");
+        Core2026Proof.Check(raider.AttackDamage == raider.Card.ATK + 5, "Bloodsail Raider uses weapon Attack independently of Heroic Strike");
         PoolPilotProof.Resume(g, next => {
             var owner = next.Player1; owner.Hero.Armor = 8; next.DeathProcessingAndAuraUpdate(); Core2026Proof.Check(owner.Hero.Weapon.AttackDamage == 8 && owner.Hero.AttackDamage == 12, "Armor increase preserves separate hero buff across clone/snapshot");
             var attack = owner.Options().First(t => t.PlayerTaskType == PlayerTaskType.HERO_ATTACK && t.Target?.Id == enemy.Id);
@@ -38,10 +54,10 @@ internal static class BladedGauntletProof
             End(next);
             owner.Hero.Armor = 2; next.DeathProcessingAndAuraUpdate(); Core2026Proof.Check(owner.Hero.Weapon.AttackDamage == 2 && owner.Hero.AttackDamage == 2 && next.Player2.Hero.Armor == 11, "owner turn restores weapon Attack; opponent Armor stays independent");
             Play(next, owner, "CS2_106"); Core2026Proof.Check(owner.Hero.AttackDamage == 3 && owner.Options().Any(t => t.PlayerTaskType == PlayerTaskType.HERO_ATTACK && t.Target is Hero), "replacement removes adaptive Attack and hero restriction");
-            Play(next, owner, id); End(next); Play(next, next.Player2, "EX1_066");
-            Core2026Proof.Check(owner.Hero.Weapon == null && !next.Auras.Any(a => a.Owner?.Controller == owner), "weapon destruction removes both Armor effect and hero restriction");
+            var gauntlet = Play(next, owner, id); End(next); Play(next, next.Player2, "EX1_066");
+            Core2026Proof.Check(owner.Hero.Weapon == null && !next.Auras.Any(a => a.Owner?.Id == gauntlet.Id), "weapon destruction removes the Gauntlet's aura");
             owner.Hero.Armor = 10; End(next);
             Core2026Proof.Check(owner.Hero.AttackDamage == 0 && owner.Hero.CantAttackHeroes == false, "destroyed Gauntlet cannot grant Attack or retain targeting restriction");
         });
-    }, legacyPoolMember: true);
+    }
 }

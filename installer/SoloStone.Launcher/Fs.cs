@@ -76,6 +76,10 @@ namespace SoloStone
             }
         }
         public static void Delete(string path) => Transient(()=>{ if(File.Exists(path)) File.Delete(path); });
+        // A file a player or another tool marked read-only (client.config, #186) must not stop an update: Windows refuses
+        // to delete or replace a read-only file. Every destination the swap owns is hash-checked SoloStone payload, so the
+        // attribute is cleared first.
+        public static void DeleteWritable(string path) => Transient(()=>{ if(File.Exists(path)) { File.SetAttributes(path,FileAttributes.Normal); File.Delete(path); } });
         public static void Publish(string temp,string target) {
             if(FlushToDisk) Transient(()=>{ using(var stream=new FileStream(temp,FileMode.Open,FileAccess.ReadWrite,FileShare.None)) stream.Flush(true); });
             Transient(()=>{

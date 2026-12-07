@@ -21,10 +21,26 @@ internal static partial class PoweredUpGlowTests
         Check(Cards.FromId("TLC_522").Combo && !PoweredUp.HasCondition(Cards.FromId("TLC_522")), "Opu uses ordinary native Combo glow");
         foreach (bool active in new[] { false, true })
         {
-            var f=new Fixture(); var card=f.Draw("TLC_522"); f.Player.IsComboActive=active;
-            f.Process(PlayCardTask.Any(f.Player,card,zonePosition:0));
-            Check(f.Player.HandZone.Count==(active?2:1), "native Opu outcome follows Combo state");
+            var f = new Fixture();
+            var card = (Minion)f.Draw("TLC_522");
+            f.Player.IsComboActive = active;
+            f.Process(PlayCardTask.Any(f.Player, card, zonePosition: 0));
+            int casts = active ? 2 : 1;
+            Check(f.Player.HandZone.Count == casts, "native Opu outcome follows Combo state");
+            CheckOpuFans(f, casts);
+            card.ToBeDestroyed = true;
+            f.Game.DeathProcessingAndAuraUpdate();
+            f.Flush();
+            CheckOpuFans(f, casts + 1);
         }
+    }
+
+    private static void CheckOpuFans(Fixture f, int expected)
+    {
+        var fans = f.Player.GraveyardZone.Where(c => c.Card.Type == CardType.SPELL).ToArray();
+        Check(fans.Length == expected && fans.All(fan => fan.Card.Id == "CORE_EX1_129" && fan.Cost == 2
+            && f.Entries.Select(e => e.HasFullEntity ? e.FullEntity : e.ShowEntity).Any(e => e?.Entity == fan.Id
+                && e.Name == "CORE_EX1_129")), "Opu reveals a two-mana Fan for each cast");
     }
 
     [GroupProof("b17-either-side-play-native", ProofKind.Native)]

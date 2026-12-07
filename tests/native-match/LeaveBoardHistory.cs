@@ -96,10 +96,43 @@ internal static partial class Program
                 Check(victim.Zone == victim.Controller.DeckZone, name + ": minion went into a deck, now " + victim.Zone?.Type);
                 CheckDeckMoveRows(capture, cursor, victim.Id, name);
                 CheckPlayAdmission(capture, name);
+                if (spellId == "EDR_232") CheckTyphoonReplayDeath(match, capture, victim);
             }
             CorruptedDreamFullDeck(bot);
         }
         Console.WriteLine("PASS leaving the board for the deck: Llane, Entomb, Corrupted Dream, Typhoon send retail's order on both seats");
+    }
+
+    private static void CheckTyphoonReplayDeath(NativeMatch match, Capture capture, Minion victim)
+    {
+        var owner = victim.Controller;
+        if (match.Game.CurrentPlayer != owner) InvokeProcess(match, EndTurnTask.Any(match.Game.CurrentPlayer));
+        Generic.Draw(owner, victim);
+        owner.BaseMana = 10;
+        owner.UsedMana = 0;
+        FlushFieldHistory(match);
+        Check(victim.Zone == owner.HandZone, "Typhoon victim redrawn from its destination deck");
+        if (owner == match.Game.Player1)
+        {
+            SendCardOption(match, capture, victim.Id);
+            match.Game.PowerHistory.Last.Clear();
+        }
+        else InvokeProcess(match, PlayCardTask.Minion(owner, victim));
+        Check(victim.Zone == owner.BoardZone, "Typhoon victim replayed with original entity");
+        var control = LeaveBoardSummon(match, owner, victim.Card.Id);
+        int cursor = capture.Packets.Count;
+        victim.Destroy();
+        control.Destroy();
+        match.Game.DeathProcessingAndAuraUpdate();
+        FlushFieldHistory(match);
+        var history = History(capture, cursor);
+        int deaths = history.FindIndex(e => e.HasPowerStart && (int)e.PowerStart.Type == (int)BlockType.DEATHS);
+        Check(deaths >= 0, "Typhoon replay and control use native DEATHS");
+        foreach (var minion in new[] { victim, control })
+            Check(history.Skip(deaths + 1).TakeWhile(r => !r.HasPowerEnd).Select(r => LeaveRow(r, minion.Id))
+                .Where(r => r != null && !r.StartsWith("POS=")).SequenceEqual(new[] { "ZONE=" + (int)SabberStoneCore.Enums.Zone.GRAVEYARD }),
+                "Typhoon replay and control have identical graveyard transitions");
+        CheckPlayAdmission(capture, "Typhoon replay");
     }
 
     private static void CorruptedDreamFullDeck(bool bot)

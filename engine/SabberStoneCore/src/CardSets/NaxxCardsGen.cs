@@ -39,14 +39,17 @@ namespace SabberStoneCore.CardSets
 			// --------------------------------------------------------
 			cards.Add("FP1_019", new CardDef(new Power
 			{
+				// Each side summons independently: EnqueueNumberTask stops a plain chain when its count is zero,
+				// so a zero on one side must not stop the other side's Treants (#274). A nested chain always reports
+				// COMPLETE, which keeps the outer chain running.
 				PowerTask = ComplexTask.Create(
 					new CountTask(EntityType.MINIONS),
 					new CountTask(EntityType.OP_MINIONS, 1),
 					new DestroyTask(EntityType.ALLMINIONS, true),
-					new EnqueueNumberTask(new SummonTask("FP1_019t")),
+					ComplexTask.Create(new EnqueueNumberTask(new SummonTask("FP1_019t"))),
 					new MathMultiplyTask(0),
 					new MathNumberIndexTask(0, 1, MathOperation.ADD),
-					new EnqueueNumberTask(new SummonOpTask("FP1_019t")))
+					ComplexTask.Create(new EnqueueNumberTask(new SummonOpTask("FP1_019t"))))
 			}));
 
 		}
@@ -96,11 +99,18 @@ namespace SabberStoneCore.CardSets
 			{
 				Trigger = new Trigger(TriggerType.DEATH)
 				{
-					TriggerSource = TriggerSource.FRIENDLY,
-					SingleTask = ComplexTask.Create(
-						new ConditionTask(EntityType.SOURCE, SelfCondition.IsHandFull),
-						new FlagTask(false, ComplexTask.Secret(
-							new CopyTask(EntityType.TARGET, Zone.HAND, 2))))
+					TriggerSource = TriggerSource.MINIONS,
+					OrderDeathByPlay = true,
+					SingleTask = ComplexTask.SecretWithHandSpace(new CustomTask((g, c, secret, victim, stack) =>
+                    {
+                        // An earlier Cheat Death may have moved and discounted the victim since its death.
+                        for (int i = 0; i < 2 && !c.HandZone.IsFull; i++)
+                        {
+                            var copy = Entity.FromCard(c, victim.Card, new EntityData { [GameTag.DISPLAYED_CREATOR] = secret.Id });
+                            PayloadRules.MarkCopy(victim, copy);
+                            Generic.AddHandPhase(c, copy);
+                        }
+                    }))
 				}
 			}) { Configure = card => {
                 card.Text = "<b>Secret:</b> When a friendly minion dies, put 2 copies of it into your hand.";
@@ -166,7 +176,7 @@ namespace SabberStoneCore.CardSets
 			{
 				DeathrattleTask = ComplexTask.Create(
 					new RandomTask(1, EntityType.MINIONS),
-					new AddEnchantmentTask("FP1_023e", EntityType.TARGET))
+					new AddEnchantmentTask("FP1_023e", EntityType.STACK))
 			}));
 
 		}
@@ -210,7 +220,7 @@ namespace SabberStoneCore.CardSets
 		private static void Shaman(IDictionary<string, CardDef> cards)
 		{
 			// ----------------------------------------- SPELL - SHAMAN
-			// [FP1_025] Reincarnate - COST:2
+			// [FP1_025] Reincarnate - COST:1
 			// - Set: naxx, Rarity: common
 			// --------------------------------------------------------
 			// Text: Destroy a minion, then return it to life with full Health.
@@ -222,8 +232,10 @@ namespace SabberStoneCore.CardSets
 			cards.Add("FP1_025", new CardDef(new Dictionary<PlayReq, int>() {{PlayReq.REQ_TARGET_TO_PLAY,0},{PlayReq.REQ_MINION_TARGET,0}}, new Power
 			{
 				PowerTask = ComplexTask.Create(
+					new ConditionTask(EntityType.TARGET, RelaCondition.IsFriendly),
 					new DestroyTask(EntityType.TARGET, true),
-					new CopyTask(EntityType.TARGET, Zone.PLAY))
+					new FlagTask(true, new CopyTask(EntityType.TARGET, Zone.PLAY)),
+					new FlagTask(false, new CopyTask(EntityType.TARGET, Zone.PLAY, toOpponent: true)))
 			}));
 
 		}
@@ -242,10 +254,13 @@ namespace SabberStoneCore.CardSets
 			cards.Add("FP1_022", new CardDef(new Power
 			{
 				DeathrattleTask = ComplexTask.Create(
-					new IncludeTask(EntityType.HAND),
-					new FilterStackTask(SelfCondition.IsRace(Race.DEMON)),
-					new RandomTask(1, EntityType.STACK),
-					new SummonTask())
+					new ConditionTask(EntityType.SOURCE, SelfCondition.IsNotBoardFull),
+					new FlagTask(true, ComplexTask.Create(
+						new IncludeTask(EntityType.HAND),
+						new FilterStackTask(SelfCondition.IsRace(Race.DEMON)),
+						new RandomTask(1, EntityType.STACK),
+						new RemoveFromHand(EntityType.STACK),
+						new SummonTask())))
 			}));
 
 		}
@@ -449,7 +464,7 @@ namespace SabberStoneCore.CardSets
 					EitherTurn = true,
 					SingleTask = ComplexTask.SummonAllFriendlyDiedThisTurn()
 				}
-			}));
+			}) { Configure = card => card.ConsumesHistory = true });
 
 			// --------------------------------------- MINION - NEUTRAL
 			// [FP1_014] Stalagg - COST:5 [ATK:7/HP:4]
@@ -676,7 +691,7 @@ namespace SabberStoneCore.CardSets
 			// [FP1_002t] Spectral Spider (*) - COST:1 [ATK:1/HP:1]
 			// - Set: naxx,
 			// --------------------------------------------------------
-			cards.Add("FP1_002t", new CardDef());
+			cards.Add("FP1_002t", new CardDef { Configure = card => card.SetPrintedRaces(Race.UNDEAD, Race.BEAST) });
 
 			// --------------------------------------- MINION - NEUTRAL
 			// [FP1_006] Deathcharger (*) - COST:1 [ATK:2/HP:3]
@@ -697,7 +712,7 @@ namespace SabberStoneCore.CardSets
 			// [FP1_007t] Nerubian (*) - COST:4 [ATK:4/HP:4]
 			// - Set: naxx,
 			// --------------------------------------------------------
-			cards.Add("FP1_007t", new CardDef());
+			cards.Add("FP1_007t", new CardDef { Configure = card => card.SetPrintedRaces(Race.UNDEAD) });
 
 			// --------------------------------------- MINION - NEUTRAL
 			// [FP1_012t] Slime (*) - COST:1 [ATK:1/HP:2]

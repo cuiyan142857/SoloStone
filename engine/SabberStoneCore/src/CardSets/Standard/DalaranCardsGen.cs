@@ -1201,7 +1201,7 @@ namespace SabberStoneCore.CardSets.Standard
 			{
 				Trigger = TriggerBuilder.Type(TriggerType.TURN_END)
 					.SetTask(ComplexTask.SummonRandomMinionThatDied())
-			}));
+			}) { Configure = card => card.ConsumesHistory = true });
 
 			// ---------------------------------------- MINION - PRIEST
 			// [DAL_729] Madame Lazul - COST:3 [ATK:3/HP:2]
@@ -1304,7 +1304,7 @@ namespace SabberStoneCore.CardSets.Standard
 			cards.Add("DAL_724", new CardDef(new Dictionary<PlayReq, int>() {{PlayReq.REQ_NUM_MINION_SLOTS,1},{PlayReq.REQ_FRIENDLY_MINION_DIED_THIS_GAME,0}}, new Power
 			{
 				PowerTask = ComplexTask.SummonRandomMinionThatDied(amount: 3)
-			}));
+			}) { Configure = card => card.ConsumesHistory = true });
 
 		}
 
@@ -3440,10 +3440,14 @@ namespace SabberStoneCore.CardSets.Standard
 			// - RUSH = 1
 			// - CASTSWHENDRAWN = 1
 			// --------------------------------------------------------
+			var felhoundPortal = ComplexTask.Create(
+				new ConditionTask(EntityType.SOURCE, SelfCondition.IsNotBoardFull),
+				new FlagTask(true, new SummonTask("DAL_582t2")),
+				new DrawTask());
 			cards.Add("DAL_582t", new CardDef(new Power
 			{
-				TopdeckTask = new SummonTask("DAL_582t2"),
-				PowerTask = new SummonTask("DAL_582t2")
+				PowerTask = felhoundPortal,
+				TopdeckTask = felhoundPortal
 			}));
 
 		}

@@ -18,12 +18,14 @@ internal static class MultiAuraCleanupProof
             if (!condition) failures.Add(message);
         }
 
-        void Removed(Game game, IPlayable source, MultiAura container, string label)
+        void Removed(Game game, IPlayable source, IAura removed, string label)
         {
-            Verify(source.OngoingEffect == null && !container.On, $"{label}: source aura disabled");
-            Verify(!game.Auras.Contains(container) && container.All(child => !game.Auras.Contains(child))
-                && !game.Auras.Any(aura => aura.Owner.Id == source.Id),
-                $"{label}: container and children unregistered");
+            Verify(source.OngoingEffect == null, $"{label}: source aura disabled");
+            if (removed is MultiAura container)
+                Verify(!container.On && container.All(child => !game.Auras.Contains(child)),
+                    $"{label}: aura container disabled and children unregistered");
+            Verify(!game.Auras.Contains(removed) && !game.Auras.Any(aura => aura.Owner.Id == source.Id),
+                $"{label}: source aura unregistered");
             Verify(!game.IdEntityDic.Values.Any(entity => entity.AppliedEnchantments?.Any(
                 enchantment => enchantment.Creator?.Id == source.Id) == true),
                 $"{label}: no remaining enchantment created by source");
@@ -83,11 +85,11 @@ internal static class MultiAuraCleanupProof
                 var hero = branch.Player1.Hero;
                 string label = $"{mode}, {cardId}, armor={armor}";
                 Core2026Proof.Check(hero.Weapon == source && hero.AttackDamage == armor
-                    && hero[GameTag.CANNOT_ATTACK_HEROES] == 1 && source.OngoingEffect is MultiAura,
+                    && hero[GameTag.CANNOT_ATTACK_HEROES] == 1 && source.OngoingEffect is Aura,
                     $"{label}: attack and hero restriction fixture");
                 Verify(hero.Health == 30 && hero.BaseHealth == 30 && hero[GameTag.HEALTH] == 30,
                     $"{label}, equipped: Health={hero.Health}, BaseHealth={hero.BaseHealth}, HEALTH={hero[GameTag.HEALTH]}, expected 30");
-                var container = (MultiAura)source.OngoingEffect;
+                var container = source.OngoingEffect;
                 source.ToBeDestroyed = true;
                 branch.DeathProcessingAndAuraUpdate();
                 Verify(hero.Weapon == null && source.Zone?.Type == Zone.GRAVEYARD,

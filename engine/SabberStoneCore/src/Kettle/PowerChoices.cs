@@ -84,7 +84,11 @@ namespace SabberStoneCore.Kettle
 				return null;
 			}
 
-			return new PowerEntityChoices(game)
+			// Assemble offers are previews. Neither the donor nor the selected half moves
+            // into hand. Let ChoiceCardMgr conceal them together before the next prompt.
+            var effect = game.Resolution.SuspendedEffect;
+            bool preview = !game.LegacyTwoBranchReplay && effect?.DecisionId == choice.DecisionId && effect.RecipeKey.StartsWith("assemble/", System.StringComparison.Ordinal);
+            return new PowerEntityChoices(game)
 			{
 				ChoiceType = choice.ChoiceType,
 				Entities = new List<int>(choice.Choices),
@@ -92,7 +96,7 @@ namespace SabberStoneCore.Kettle
 				CountMax = choice.ChoiceType != ChoiceType.MULLIGAN ? 1 : choice.Choices.Count,
 				PlayerId = choice.Controller.PlayerId,
 				SourceId = choice.SourceId,
-				HideChosen = choice.ChoiceType != ChoiceType.GENERAL
+				HideChosen = preview || choice.ChoiceType != ChoiceType.GENERAL
 			};
 		}
 	}

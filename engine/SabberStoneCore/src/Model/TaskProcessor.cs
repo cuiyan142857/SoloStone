@@ -263,7 +263,25 @@ namespace SabberStoneCore.Model
             foreach (var task in tasks) CurrentQueue.Enqueue(task);
         }
 
-        public TaskState Process()
+        public TaskState Process() => Process(false);
+
+        internal TaskState Process(bool drainDeathrattleTasks)
+        {
+            bool deathrattle = drainDeathrattleTasks && CurrentQueue.Peek().TriggerKeyword == (int)GameTag.DEATHRATTLE;
+            int siblings = CurrentQueue.Count - 1;
+            var result = ProcessNext();
+            if (deathrattle && CurrentQueue.Count > siblings)
+            {
+                // Finish tasks queued by this Deathrattle before the next response in play order.
+                var deferred = new TaskInstance[siblings];
+                for (int i = 0; i < siblings; i++) deferred[i] = CurrentQueue.Dequeue();
+                try { _game.ProcessTasks(); }
+                finally { foreach (var task in deferred) CurrentQueue.Enqueue(task); }
+            }
+            return result;
+        }
+
+        private TaskState ProcessNext()
         {
             var observation = CurrentQueue.Peek().Observation;
             using var resolution = _game.Resolution.Enter(observation.Id != 0 ? ResolutionKind.TriggerResolution : ResolutionKind.TaskResolution,
@@ -415,6 +433,9 @@ namespace SabberStoneCore.Model
 		public IPlayable EventSource { get; set; }
 		public IPlayable EventTarget { get; set; }
 		public int EventNumber { get; set; }
+		// A single attack uses this flag to recheck Secrets before combat. It never spans a decision boundary.
+		[field: NonSerialized]
+		internal bool ForgetfulRedirected { get; set; }
 
 		public EventMetaData(IPlayable source, IPlayable target, int number = 0)
 		{

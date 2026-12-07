@@ -13,6 +13,9 @@ internal static class Program
         try
         {
             NativeFxTelemetry.Run();
+            BoardCornerHookSmoke.Run();
+            SpellStartupGuardSmoke.Run();
+            BigCardLoadRecoverySmoke.Run();
             // The sub-spell pin reads the client's own library and the plugin built against it (run.py builds the plugin when a client is set up).
             if (File.Exists(PinnedSubSpellHooks.ClientLibrary) && File.Exists(PinnedSubSpellHooks.BuiltPlugin)) PinnedSubSpellHooks.Run();
             else Console.WriteLine("SKIP pinned sub-spell hooks: needs the client's Assembly-CSharp.dll (run.py --client) and the plugin built against it");
@@ -145,4 +148,54 @@ internal static class FxFixture
     [MethodImpl(MethodImplOptions.NoInlining)] public static bool Bool3(object state, object task, object entity) => false;
     [MethodImpl(MethodImplOptions.NoInlining)] public static object Object1(object path) => path;
     [MethodImpl(MethodImplOptions.NoInlining)] public static object Object2(object card, object task) => card;
+}
+
+internal enum FixtureCorner { TopLeft, TopRight, BottomLeft, BottomRight }
+internal sealed class BoardCornerFixture
+{
+    public List<string> Assets = new List<string> { "active", "inactive" };
+    public readonly List<string> EnabledCalls = new List<string>();
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public void SetCornerEnabled(FixtureCorner corner, bool setEnabled)
+    {
+        if (setEnabled) EnabledCalls.AddRange(Assets);
+    }
+}
+
+internal static class BoardCornerHookSmoke
+{
+    private static void BeforeSetCornerEnabled(BoardCornerFixture __instance, FixtureCorner __0, bool __1, ref List<string> __state)
+    {
+        if (__0 != FixtureCorner.TopRight || !__1) return;
+        __state = __instance.Assets;
+        __instance.Assets = __state.Where(item => item != "inactive").ToList();
+    }
+
+    private static void AfterSetCornerEnabled(BoardCornerFixture __instance, FixtureCorner __0, List<string> __state)
+    {
+        if (__0 == FixtureCorner.TopRight && __state != null) __instance.Assets = __state;
+    }
+
+    internal static void Run()
+    {
+        string source = File.ReadAllText("plugin/NativeBoardCorners.cs");
+        if (!source.Contains("BeforeSetCornerEnabled(Board __instance, CornerReplacementPosition __0, bool __1, ref List<GameObject> __state)")
+            || !source.Contains("AfterSetCornerEnabled(Board __instance, CornerReplacementPosition __0, List<GameObject> __state)"))
+            throw new Exception("NativeBoardCorners hooks must bind Board.SetCornerEnabled positionally via __0/__1/__state");
+        var harmony = new Harmony("test.native-board-corners.install");
+        try
+        {
+            var target = AccessTools.Method(typeof(BoardCornerFixture), "SetCornerEnabled", new[] { typeof(FixtureCorner), typeof(bool) });
+            var pre = typeof(BoardCornerHookSmoke).GetMethod(nameof(BeforeSetCornerEnabled), BindingFlags.Static | BindingFlags.NonPublic);
+            var post = typeof(BoardCornerHookSmoke).GetMethod(nameof(AfterSetCornerEnabled), BindingFlags.Static | BindingFlags.NonPublic);
+            harmony.Patch(target, prefix: new HarmonyMethod(pre), postfix: new HarmonyMethod(post));
+            var board = new BoardCornerFixture();
+            board.SetCornerEnabled(FixtureCorner.TopRight, true);
+            if (!board.EnabledCalls.SequenceEqual(new[] { "active" }) || !board.Assets.SequenceEqual(new[] { "active", "inactive" }))
+                throw new Exception("board corner Harmony prefix/postfix did not preserve inactive entry and restore full list");
+            Console.WriteLine("PASS board corner HarmonyX positional patch install and restore");
+        }
+        finally { harmony.UnpatchSelf(); }
+    }
 }

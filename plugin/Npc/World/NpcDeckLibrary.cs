@@ -68,6 +68,7 @@ public sealed class NpcDeckEntry
         string planId, NpcDeckTags tags, NpcDeckSource source, IEnumerable<NpcDeckCard> cards, IEnumerable<NpcDeckSideboard> sideboards)
     { Id = id; Version = version; Name = name; Class = cardClass; Hero = hero; Origin = origin; Admission = admission;
       PlanId = planId; Tags = tags; Source = source; Cards = GoldenData.Copy(cards); Sideboards = GoldenData.Copy(sideboards); }
+    public bool IsClassic => Id.StartsWith("npc-classic-", StringComparison.Ordinal);
     public bool Admitted => Admission == "admitted";
     // Plan id the pilot resolves through DeckPlans.ForId: hand-written overlay if present, else the derived plan.
     public string EffectivePlanId => PlanId ?? AutoDeckPlan.PlanIdFor(Id);
@@ -134,7 +135,7 @@ public sealed class NpcDeckLibrary
         if (entry == null) throw new ArgumentNullException(nameof(entry));
         var deck = new LocalDeck(entry.Id, entry.Name, entry.Hero, string.IsNullOrEmpty(opponentName) ? entry.Name : opponentName,
             "NPC library deck " + entry.Id + " v" + entry.Version, StyleFor(entry.Tags.Archetype), new string[0],
-            entry.ExpandedCardIds().ToArray(), entry.Source?.Url);
+            entry.ExpandedCardIds().ToArray(), entry.Source?.Url, classic: entry.IsClassic);
         if (entry.Sideboards.Count != 0)
             deck.WithSideboards(entry.Sideboards.Select(board => new LocalSideboard { Source = board.Owner,
                 Cards = board.Cards.SelectMany(card => Enumerable.Repeat(card.Id, card.Count)).ToList() }), true);
@@ -142,6 +143,24 @@ public sealed class NpcDeckLibrary
     }
 
     // LocalBot/BotSearch style prior per archetype (search shape only; GoldenPilot reads the DeckPlan).
+    internal static NpcDeckEntry BudgetRecipe(NpcDeckEntry budget, IEnumerable<string> template)
+    {
+        // Keep the installed recipe's inexpensive core. Fill remaining slots from the class's curated budget list.
+        var cards = template.Where(id => {
+            var rarity = SabberStoneCore.Model.Cards.FromId(id).Rarity;
+            return rarity == SabberStoneCore.Enums.Rarity.FREE || rarity == SabberStoneCore.Enums.Rarity.COMMON;
+        }).Take(24).ToList();
+        foreach (var id in budget.ExpandedCardIds())
+        {
+            if (cards.Count == 30) break;
+            if (cards.Count(card => card == id) < 2) cards.Add(id);
+        }
+        LocalDecks.ClassicDraft(budget.Name, budget.Hero, cards.ToArray(), null, true);
+        return new NpcDeckEntry(budget.Id + "-recipe", 1, budget.Name + " Recruits", budget.Class, budget.Hero,
+            "recipe:" + budget.Id, "admitted", null, budget.Tags, null,
+            cards.GroupBy(id => id).Select(g => new NpcDeckCard(g.Key, g.Count())), Array.Empty<NpcDeckSideboard>());
+    }
+
     public static DeckStyle StyleFor(DeckArchetype archetype)
     {
         switch (archetype)

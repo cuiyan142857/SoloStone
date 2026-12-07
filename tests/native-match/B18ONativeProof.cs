@@ -102,14 +102,36 @@ internal static partial class Program
             var hidden=Generic.Copy(p,source,stored,SabberStoneCore.Enums.Zone.DECK);FlushHistory(match);g.PowerHistory.Last.Clear();
             Check(NativeHistory(capture).SelectMany(r=>new[]{r.FullEntity,r.ShowEntity,r.ChangeEntity}).Where(e=>e!=null && e.Entity==hidden.Id)
                 .All(e=>string.IsNullOrEmpty(e.Name) && HasOnlyHiddenTags(e.Tags)),"generated-to-deck identity remains hidden");
-            Check(!match.TryEmote(p.Id,NativeMatch.OfflineEmote.Sorry),"Sorry rejected before unlock");
+            match.NativeHumanSorrySupported = () => true;
+            match.NativeNpcSorrySupported = () => true;
+            match.PresentationSettings.Emotes = true;
+            PegasusGame.UserUI emote = null;
+            match.NativeNpcUserUI = packet => { emote = packet; return true; };
+            Check(!match.ReceiveNativeEmote((int)EmoteType.SORRY)
+                && !match.SendNpcPresentation(new NpcPresentationEvent(g.Player2.PlayerId, "Sorry")), "native Sorry rejected before unlock");
             var guard=(Minion)SabberStoneCore.Model.Entities.Entity.FromCard(p,Cards.FromId("JAIL_703"));Generic.SummonBlock(g,guard,-1,null);guard.Destroy();g.DeathProcessingAndAuraUpdate();
             FlushHistory(match);g.PowerHistory.Last.Clear();
             Check(match.AvailableEmotes(p.Id).Contains(NativeMatch.OfflineEmote.Sorry) && !match.AvailableEmotes(p.Id).Contains(NativeMatch.OfflineEmote.Wow),"semantic menu replaces only Wow");
             Check(match.AvailableEmotes(p.Opponent.Id).Contains(NativeMatch.OfflineEmote.Wow),"other controller menu unchanged");
-            Check(match.TryEmote(p.Id,NativeMatch.OfflineEmote.Sorry) && !match.TryEmote(p.Id,NativeMatch.OfflineEmote.Sorry),"semantic Sorry enabled with rate limit");
+            Check(match.NativeSorryTransportAvailable, "native Sorry available on supported hero with bound slot");
+            if (enemy)
+            {
+                Check(!match.ReceiveNativeEmote((int)EmoteType.SORRY), "human cannot use NPC unlock");
+                Check(match.SendNpcPresentation(new NpcPresentationEvent(g.Player2.PlayerId, "Wow"))
+                    && emote?.Emote == (int)EmoteType.SORRY, "NPC Wow slot sends Sorry");
+                match.NativeNpcSorrySupported = () => false;
+                Check(match.SendNpcPresentation(new NpcPresentationEvent(g.Player2.PlayerId, "Wow"))
+                    && emote?.Emote == (int)EmoteType.WOW, "hero without a Sorry line retains Wow");
+            }
+            else Check(match.ReceiveNativeEmote((int)EmoteType.SORRY) && !match.ReceiveNativeEmote((int)EmoteType.SORRY),
+                "native human Sorry enabled with rate limit");
+            g.State = State.COMPLETE;
+            Check(!NativeMatch.SorryUnlocked(p) && match.AvailableEmotes(p.Id).Contains(NativeMatch.OfflineEmote.Wow)
+                && !match.AvailableEmotes(p.Id).Contains(NativeMatch.OfflineEmote.Sorry), "completed staged game removes Guard's emote substitution");
+            match.NativeNpcSorrySupported = () => true;
+            Check(!match.SendNpcPresentation(new NpcPresentationEvent(g.Player2.PlayerId, "Sorry")), "completed game cannot send Guard Sorry");
+            g.State = State.RUNNING;
             match.EmotesSquelched=true;Check(!match.TryEmote(p.Opponent.Id,NativeMatch.OfflineEmote.Greetings),"squelch retained");
-            Check(!match.NativeSorryTransportAvailable,"unqualified raw mapping explicitly disabled");
             capture.SerializeAll();
         }
     }

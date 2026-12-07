@@ -415,8 +415,7 @@ internal static class ArenaChecks
         // A card the engine no longer knows, and a legendary in a later pick (a rarity fix in card data): neither may lock the save.
         run.Picks[0].Offers[2] = "GONE_ARENA_CARD"; run.Picks[1].Offers[0] = Other(Rarity.LEGENDARY, run.Picks[1].Offers);
         run.PendingOffers[0] = "GONE_ARENA_PENDING";
-        run.HeroOffers[2] = run.HeroOffers[2] == "HERO_01" ? "HERO_02" : "HERO_01";
-        if (run.HeroOffers.Contains(run.HeroOffers[2]) && run.HeroOffers.Count(h => h == run.HeroOffers[2]) > 1) run.HeroOffers[2] = "HERO_11";
+        run.HeroOffers[2] = LocalCoreProgression.Heroes.First(hero => !run.HeroOffers.Contains(hero));
         data.ArenaReceipts[0].Reward.Gold += 1; data.ArenaReceipts[0].Reward.Dust += 1;
         Write(path, data);
         string edited = string.Join(",", run.PendingOffers);

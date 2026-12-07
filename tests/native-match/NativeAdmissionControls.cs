@@ -86,6 +86,12 @@ internal static partial class Program
             Assert("child processes retirement then replacement " + owner,
                 heroPrefix.Concat(new[] { Tag(101, GameTag.ZONE, 6), Start(1, BlockType.TRIGGER),
                     Tag(102, GameTag.ZONE, 6), Full(103, "CATA_190p", 10, 1, owner), end, end }), "R7", 0);
+            var weaponPrefix = new[] { Full(105, "CS2_080", 7, 3, owner), Full(106, "CS2_082", 7, 1, owner),
+                Start(105, BlockType.PLAY), Tag(105, GameTag.ZONE, 1) };
+            Assert("old weapon needs a processed move " + owner, weaponPrefix.Concat(new[] { Tag(106, GameTag.ZONE, 4), end }),
+                "R7", npc ? 0 : 1);
+            Assert("child retires the old weapon " + owner,
+                weaponPrefix.Concat(new[] { Start(1, BlockType.TRIGGER), Tag(106, GameTag.ZONE, 4), end, end }), "R7", 0);
             // Reveal in place (the paired list skips the actor refresh), sub-spell lists, packet continuations and SECRET destinations.
             var entities = new[] { Full(50, "played", 4, 3, owner), Full(51, "hand", 4, 3, owner), Full(52, "board", 4, 1, owner),
                 Full(53, "secret", 5, 7, owner, 1), Full(54, "deck", 4, 2, owner), Full(55, "enchant", 6, 1, owner) };

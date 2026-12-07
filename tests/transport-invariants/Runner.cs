@@ -275,15 +275,15 @@ internal sealed class Runner
         string findingsSha = Canonical.Sha(findings.ToString());
         if (verify && (step != record.Actions.Count || step != record.LegalShas.Count || findingsSha != replay.FindingsSha))
             throw new InvalidOperationException("replay.result: action length or transport findings changed");
-        if (renewing) renew.Fingerprint = Canonical.Sha(Canonical.State(game) + Canonical.Value(game.Random.CaptureState()));
+        if (renewing) renew.Fingerprint = Canonical.Sha(Canonical.RecordedState(game) + Canonical.Value(game.Random.CaptureState()));
         if (replay.EngineFingerprint != null)
         {
             // State and random-number state only, as in engine-proof's PinnedReplayEngineProof: the power history is checked by
             // the history-shape rules and the client picture here, so a presentation fix renews no replay.
-            string fingerprint = Canonical.Sha(Canonical.State(game) + Canonical.Value(game.Random.CaptureState()));
+            string fingerprint = Canonical.Sha(Canonical.RecordedState(game) + Canonical.Value(game.Random.CaptureState()));
             // Renewal audit aid: HS_TRANSPORT_FP_PARTS=1 prints the parts, so a drift can be shown to be state only (RNG identical).
             if (Environment.GetEnvironmentVariable("HS_TRANSPORT_FP_PARTS") == "1")
-                Console.WriteLine($"FP_PARTS {record.Id} fingerprint={fingerprint} state={Canonical.Sha(Canonical.State(game))[..12]} history={Canonical.Sha(Canonical.History(game))[..12]} rng={Canonical.Sha(Canonical.Value(game.Random.CaptureState()))[..12]} actions={step}");
+                Console.WriteLine($"FP_PARTS {record.Id} fingerprint={fingerprint} state={Canonical.Sha(Canonical.RecordedState(game))[..12]} history={Canonical.Sha(Canonical.History(game))[..12]} rng={Canonical.Sha(Canonical.Value(game.Random.CaptureState()))[..12]} actions={step}");
             if (verify && replay.EngineFingerprint != fingerprint)
                 throw new InvalidOperationException($"replay.engine: state/RNG fingerprint changed (recorded {replay.EngineFingerprint}, now {fingerprint})");
             replay.EngineFingerprint = fingerprint;
@@ -298,7 +298,8 @@ internal sealed class Runner
         if (!replaying && (newBucket || replay.Focused))
         {
             Program.Save(path, replay);
-            File.WriteAllLines(Path.ChangeExtension(path, ".packets.jsonl"), session.Packets.Select(p => JsonSerializer.Serialize(p, Program.Json)));
+            File.WriteAllLines(Program.EvidencePath(Path.ChangeExtension(path, ".packets.jsonl")),
+                session.Packets.Select(p => JsonSerializer.Serialize(p, Program.Json)));
         }
         return session.History;
     }

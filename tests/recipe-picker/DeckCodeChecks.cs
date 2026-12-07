@@ -144,6 +144,23 @@ internal static class DeckCodeChecks
         }
 
         // The native fill after an import is skipped silently, once, only for that deck; any other edit paste speaks.
+        Check(NativeDeckCodeImport.AllowClassicClipboardGate(true, true, true, "Classic invalid", "Classic invalid", true, false),
+            "supported Classic clipboard paste bypasses the retail Classic-invalid gate in Collection");
+        Check(!NativeDeckCodeImport.AllowClassicClipboardGate(false, true, true, "Classic invalid", "Classic invalid", true, false),
+            "unsupported Classic clipboard paste stays rejected");
+        Check(!NativeDeckCodeImport.AllowClassicClipboardGate(true, false, true, "Classic invalid", "Classic invalid", true, false),
+            "Classic clipboard paste stays rejected outside Collection");
+        Check(!NativeDeckCodeImport.AllowClassicClipboardGate(true, true, false, "Classic invalid", "Classic invalid", true, false),
+            "non-Classic deck format never bypasses the Classic clipboard gate");
+        Check(!NativeDeckCodeImport.AllowClassicClipboardGate(true, true, true, "Other alert", "Classic invalid", true, false),
+            "other clipboard rejection reasons are preserved");
+        Check(!NativeDeckCodeImport.AllowClassicClipboardGate(true, true, true, "", "Classic invalid", true, false),
+            "silent pre-Classic rejections (crafting/hidden button) are preserved");
+        Check(!NativeDeckCodeImport.AllowClassicClipboardGate(true, true, true, "Classic invalid", "Classic invalid", false, false),
+            "locked hero stays rejected at the clipboard gate");
+        Check(!NativeDeckCodeImport.AllowClassicClipboardGate(true, true, true, "Classic invalid", "Classic invalid", true, true),
+            "duplicate edited deck stays rejected at the clipboard gate");
+
         var skip = new NativeDeckCodeImport.NativeFillSkip();
         skip.Arm(7);
         Check(!skip.TryConsume(true, 8) && skip.TryConsume(true, 7) && !skip.TryConsume(true, 7), "the native fill is skipped only for the imported deck, once; a real edit paste is not");

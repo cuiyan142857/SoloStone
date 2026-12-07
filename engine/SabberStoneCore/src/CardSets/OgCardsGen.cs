@@ -1946,11 +1946,8 @@ namespace SabberStoneCore.CardSets
 			// --------------------------------------------------------
 			cards.Add("OG_133", new CardDef(new Power
 			{
-				PowerTask = ComplexTask.Create(
-					new IncludeTask(EntityType.GRAVEYARD),
-					new FilterStackTask(SelfCondition.IsDeathrattleMinion, SelfCondition.IsTagValue(GameTag.TO_BE_DESTROYED, 1)),
-					new SummonCopyTask(EntityType.STACK, true))
-			}));
+				PowerTask = ComplexTask.SummonFriendlyDeathrattles()
+			}) { Configure = card => card.ConsumesHistory = true });
 
 			// --------------------------------------- MINION - NEUTRAL
 			// [OG_134] Yogg-Saron, Hope's End - COST:10 [ATK:7/HP:5]

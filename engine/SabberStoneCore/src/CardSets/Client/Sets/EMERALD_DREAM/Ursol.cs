@@ -17,6 +17,7 @@ namespace SabberStoneCore.CardSets.Client.Sets
         {
             card.Implemented = true; card.ExcludeFromLegacyRandomPools = true;
             card.Power = new Power { PowerTask = new CustomTask((g, c, s, t, stack) => {
+                if (c.SecretZone.IsFull) return;
                 var spells = c.HandZone.OfType<Spell>().ToArray();
                 if (spells.Length == 0) return;
                 int cost = spells.Max(p => p.Cost);

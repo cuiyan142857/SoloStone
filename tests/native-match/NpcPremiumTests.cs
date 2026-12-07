@@ -283,8 +283,10 @@ internal static partial class Program
             foreach (var (source, expected) in new[] { (hidden, false), (shown, true) })
             {
                 var token = SabberStoneCore.Model.Entities.Entity.FromCard(game.Player2, Cards.FromId("CS2_boar"), zone: game.Player2.BoardZone);
+                var creation = game.PowerHistory.Last.OfType<SabberStoneCore.Kettle.PowerHistoryFullEntity>()
+                    .Single(entry => entry.Entity.Id == token.Id);
                 blocks.Push(new KeyValuePair<int, int>(source.Id, 0));
-                derive.Invoke(match, new object[] { token.Id, token.Card.Id });
+                derive.Invoke(match, new object[] { creation, token.Card.Id });
                 blocks.Pop();
                 Check(DerivedPremiums(match).ContainsKey(token.Id) == expected,
                     (expected ? "a public" : "a hidden") + " Golden NPC source " + (expected ? "did not credit" : "credited") + " its creation");

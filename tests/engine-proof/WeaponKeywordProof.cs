@@ -47,6 +47,7 @@ internal static class WeaponKeywordProof
                 var hero = game.Player1.Hero;
                 for (int attack = 1; attack <= 3; attack++)
                 {
+                    Core2026Proof.Check(AttackCounter.ThisTurn(game.Player1) == 3 * hero.Weapon.Durability, "counter includes remaining Bane swings");
                     Core2026Proof.Check(hero.CanAttack && Offered(game), "Fool's Bane offers consecutive minion attacks");
                     Core2026Proof.Check(game.Process(HeroAttackTask.Any(game.Player1, target)), "Fool's Bane attack accepted");
                     Core2026Proof.Check(hero.NumAttacksThisTurn == attack && hero.Weapon.Durability == 4 - attack,
@@ -55,6 +56,18 @@ internal static class WeaponKeywordProof
                 Core2026Proof.Check(target.Health == 3 && target.Zone == game.Player2.BoardZone && hero.CanAttack && Offered(game),
                     "Fool's Bane remains ready while durability and targets remain");
                 cases++;
+            }
+            {
+                var game = HeroDivineShieldProof.NewGame(history);
+                Play(game, game.Player1, "EX1_567");
+                var weapon = game.Player1.Hero.Weapon;
+                weapon.Durability = 1;
+                Core2026Proof.Check(AttackCounter.NextTurn(game.Player1) == weapon.AttackDamage, "one durability buys only one Windfury swing");
+                // Weapon-only Windfury breaks after 1 swing even with bonus hero attack; hero Windfury keeps the unarmed 2nd swing.
+                game.Player1.Hero[GameTag.ATK] = 1;
+                Core2026Proof.Check(AttackCounter.ThisTurn(game.Player1) == weapon.AttackDamage + 1, "weapon Windfury stops after 1-durability weapon breaks");
+                game.Player1.Hero[GameTag.WINDFURY] = 1;
+                Core2026Proof.Check(AttackCounter.ThisTurn(game.Player1) == weapon.AttackDamage + 2, "hero Windfury adds the unarmed swing after weapon breaks");
             }
             foreach (string unchanged in new[] { "hero", "weapon", "equip" })
             {
@@ -98,6 +111,18 @@ internal static class WeaponKeywordProof
                 if (gaining) Attack(game);
                 RejectAttack(game);
                 cases++;
+            }
+            {
+                var game = HeroDivineShieldProof.NewGame(history);
+                Play(game, game.Player1, "EX1_567");
+                var weapon = game.Player1.Hero.Weapon;
+                weapon.Durability = 1;
+                Core2026Proof.Check(AttackCounter.NextTurn(game.Player1) == weapon.AttackDamage, "one durability buys only one Windfury swing");
+                // Weapon-only Windfury breaks after 1 swing even with bonus hero attack; hero Windfury keeps the unarmed 2nd swing.
+                game.Player1.Hero[GameTag.ATK] = 1;
+                Core2026Proof.Check(AttackCounter.ThisTurn(game.Player1) == weapon.AttackDamage + 1, "weapon Windfury stops after 1-durability weapon breaks");
+                game.Player1.Hero[GameTag.WINDFURY] = 1;
+                Core2026Proof.Check(AttackCounter.ThisTurn(game.Player1) == weapon.AttackDamage + 2, "hero Windfury adds the unarmed swing after weapon breaks");
             }
             foreach (string unchanged in new[] { "hero", "weapon", "equip", "unequipped-weapon", "other-source" })
             {

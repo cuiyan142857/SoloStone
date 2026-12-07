@@ -93,6 +93,20 @@ namespace SabberStoneCore.Tasks.SimpleTasks
 		private readonly ChoiceAction _choiceAction;
 		private readonly int _repeat;
 
+		// The basic-totem choice cards (Totemic Slam, Kobold Hermit) only display an offer: they have no Totem race, keywords
+		// or effects. Picking one summons the basic totem it shows, the cards Kobold Hermit's Entourage lists.
+		internal static Card BasicTotemFor(Card choice)
+		{
+			switch (choice.Id)
+			{
+				case "AT_132_SHAMANa": return Cards.FromId("NEW1_009");
+				case "AT_132_SHAMANb": return Cards.FromId("CS2_050");
+				case "AT_132_SHAMANc": return Cards.FromId("CS2_051");
+				case "AT_132_SHAMANd": return Cards.FromId("CS2_052");
+				default: return null;
+			}
+		}
+
 		// These recipes reuse the picker for fixed choices without semantic Discover.
 		private bool IsDiscover => _discoverType != DiscoverType.BRANCHING_PATHS
 			&& _discoverType != DiscoverType.BASIC_TOTEM
@@ -316,10 +330,24 @@ namespace SabberStoneCore.Tasks.SimpleTasks
 				case DiscoverType.BASIC_HEROPOWERS:
 				{
 					choiceAction = ChoiceAction.HEROPOWER;
+					if (pool.Legacy)
+						return new[]
+						{
+							Cards.HeroCards().Where(hero => !hero.ExcludeFromLegacyRandomPools && hero != controller.Hero.Card)
+								.Select(hero => Cards.FromAssetId(hero[GameTag.HERO_POWER])).ToArray()
+						};
+
+					// One basic Hero Power per class, taken from the class's base hero (never a skin's variant), and not
+					// the class of the Hero Power I hold now.
+					CardClass heldClass = controller.Hero.HeroPower?.Card.Class ?? controller.Hero.Card.Class;
 					Card[][] cardSets =
 					{
-						Cards.HeroCards().Where(p => !p.ExcludeFromLegacyRandomPools && p != controller.Hero.Card)
-							.Select(p => Cards.FromAssetId(p[GameTag.HERO_POWER])).ToArray()
+						// Retail also offers the Demon Hunter (Demon Claws) and Death Knight (Ghoul Charge) basic powers
+						// (hearthstone.wiki.gg, Sir Finley Mrrgglton: patches 17.0 and 25.0 made them Discoverable); appended after the nine.
+						Cards.HeroCards().Where(p => !p.ExcludeFromLegacyRandomPools && p.Class != CardClass.NEUTRAL && p.Class != CardClass.INVALID)
+							.GroupBy(p => p.Class).Select(group => group.OrderBy(p => p.Id, StringComparer.Ordinal).First())
+							.Concat(new[] { Cards.FromId("HERO_10"), Cards.FromId("HERO_11") }.Where(h => h != null))
+							.Select(p => Cards.FromAssetId(p[GameTag.HERO_POWER])).Where(power => power.Class != heldClass).ToArray()
 					};
 					return cardSets;
 				}
@@ -541,8 +569,8 @@ namespace SabberStoneCore.Tasks.SimpleTasks
 					choiceAction = ChoiceAction.SUMMON;
 					Card[][] cardSets =
 					{
-						controller.GraveyardZone.Where(p => p.ToBeDestroyed && p.Card.Type == CardType.MINION)
-							.Select(p => p.Card).ToArray()
+						controller.Game.HistoryFacts.Query.FriendlyDeaths(controller.Id)
+							.Select(death => death.Definition.ReadDefinition()).ToArray()
 					};
 					return cardSets;
 				}

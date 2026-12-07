@@ -6,6 +6,18 @@ internal static class Program
 {
     private static int Main(string[] args)
     {
+        if (args.SequenceEqual(new[] { "--classic-ai-values" })) {
+            bool Classic(string id) => id.StartsWith("VAN_", StringComparison.Ordinal);
+            foreach (var id in DeathProbe.Domain().Where(Classic))
+                Console.WriteLine("death " + DeathProbe.Measure(id).Serialize());
+            foreach (var card in SabberStoneCore.Model.Cards.All.Where(c => Classic(c.Id) && c.Implemented &&
+                c.Type == SabberStoneCore.Enums.CardType.MINION).OrderBy(c => c.Id, StringComparer.Ordinal))
+                foreach (var kind in TriggerProbe.Kinds(card))
+                    Console.WriteLine("trigger " + TriggerProbe.Measure(card.Id, kind).Serialize());
+            foreach (var id in TriggerProbe.ArmingHeroPowers().Where(Classic))
+                Console.WriteLine("power " + id);
+            return 0;
+        }
         if (args.Length > 0 && args[0] == "--lethal-benchmark")
             return LethalBenchmarks.Run(args.Skip(1).ToArray());
         // --audit: the dated one-off audit reproductions (tests/run.py runs them as the `ai-golden-audit` suite); the rest of

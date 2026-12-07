@@ -43,6 +43,8 @@ namespace SabberStoneCore.Auras
 
 		MULTIAURA,
         ATTACHED,
-        OP_BOARD
+        OP_BOARD,
+        HAND_AND_DECK,
+        OP_HAND_AND_DECK
 	}
 }

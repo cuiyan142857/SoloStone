@@ -49,10 +49,10 @@ internal sealed class NativePetLikes
     internal bool GatePassed => gatePassed;
     internal IReadOnlyCollection<string> Fired => fired;
     // The counters the client has been shown (the reinjected pet entity must carry exactly these).
-    internal IEnumerable<KeyValuePair<int, int>> ShownTags()
+    internal IEnumerable<KeyValuePair<int, int>> ShownTags(bool includeZeroes = false)
     {
         for (int counter = 0; counter < 3; counter++)
-            if (shown[counter] > 0) yield return new KeyValuePair<int, int>(TagOf(counter), shown[counter]);
+            if (includeZeroes || shown[counter] > 0) yield return new KeyValuePair<int, int>(TagOf(counter), shown[counter]);
     }
     private static int TagOf(int counter) => counter == 0 ? SmallTag : counter == 1 ? MediumTag : LargeTag;
 

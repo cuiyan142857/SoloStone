@@ -82,8 +82,9 @@ public static class AutoDeckPlan
         if (cards.Any(c => (c.Roles & CardRole.Aura) != 0))
             weights = new EvaluatorWeights(weights.OwnLife, weights.EnemyLife, weights.BoardAttack, weights.BoardHealth, weights.Hand,
                 weights.DivineShield, weights.HeldDragon, weights.WarptoothSetup, 3, weights.BoardSpace, weights.BattlecrySetup, weights.Herald);
-        return new DeckPlan(PlanIdFor(deck.Id), deck.Id, Matchups, mulligan, roles, holds, thresholds, AggressionFor(archetype),
+        var derived = new DeckPlan(PlanIdFor(deck.Id), deck.Id, Matchups, mulligan, roles, holds, thresholds, AggressionFor(archetype),
             new PlanHint[0], new DiscoverPreference[0], new RewindPreference[0], weights);
+        return deck.IsClassic ? Overlay(derived, DeckPlans.ClassicOverlay(deck.Id)) : derived;
     }
 
     // Hand-written fields win when non-empty; derived fields fill the rest (e.g. Roles for cards the hand plan omits).

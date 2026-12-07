@@ -51,12 +51,13 @@ public static class DeckInference
 
     private static IReadOnlyList<PopulationDeck> Decks()
     {
-        var source = NpcWorldHooks.Population;
+        var classic = NpcWorldHooks.ClassicPopulation;
+        var source = classic ?? NpcWorldHooks.Population;
         if (cachedDecks != null && source == cachedSource) return cachedDecks;
         IReadOnlyList<PopulationDeck> decks = null;
         try { decks = source?.Invoke(); } catch (Exception) { decks = null; }
-        if (decks == null) decks = GoldenData.Copy(CardFrequencies.PopulationDecks());
-        decks = WithStarters(decks);
+        if (classic != null) decks = decks ?? Array.Empty<PopulationDeck>();
+        else decks = WithStarters(decks ?? GoldenData.Copy(CardFrequencies.PopulationDecks()));
         cachedSource = source; cachedDecks = decks; Cache.Clear();
         return decks;
     }

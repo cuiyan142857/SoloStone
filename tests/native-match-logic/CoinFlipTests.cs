@@ -21,7 +21,6 @@ internal static partial class Program
                 var staged = DebugScenario.Read(path, null, null, RunA, true);
                 Check(staged?.FirstPlayer == (seat == "first" ? 1 : 2), "enabled current-launch override honoured");
                 Check(DebugScenario.Parse(staged.Canonical()).FirstPlayer == staged.FirstPlayer, "seat scenario canonical replay");
-                staged.Consume();
                 Check(DebugScenario.Read(path, null, null, RunA, true) == null, "override consumed once");
             }
             File.WriteAllText(path, "runId=" + RunA + "\nhumanSeat=second");

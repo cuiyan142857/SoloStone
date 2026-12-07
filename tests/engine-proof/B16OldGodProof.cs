@@ -87,6 +87,7 @@ internal static class B16OldGodProof
             var g = CthunRulesProof.Fixture(); var p = g.Player1; var god = Summon(p,id);
             Core2026Proof.Check(p.Options().OfType<ActivateOldGodTask>().Count(t => t.Source.Id == god.Id) == 1,"summon-turn Old God activation must be offered");
             Core2026Proof.Check(!god.CanAttack && !p.Options().OfType<MinionAttackTask>().Any(),"unused abilities block ordinary attack");
+            Core2026Proof.Check(AttackCounter.NextTurn(p) == 0, "unused Old God abilities block projected attack");
             var first = id == "BE_013" ? "BE_013t2" : id == "BE_017" ? "BE_017t5" : "BE_784t3";
             var second = id == "BE_013" ? "BE_013t4" : id == "BE_017" ? "BE_017t3" : "BE_784t4";
             Use(g,god,first);

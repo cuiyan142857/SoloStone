@@ -131,5 +131,11 @@ Without `--write` it only compares the file with what the builds need. No suite 
 committed file (some required rows present, lab-only rows absent, and with a client the shipped rows hold), so a stale
 list can stay green until someone regenerates it. Add or remove a hook, regenerate, and commit the file.
 
+Generate against the Managed reference subset listed in [BUILDING.md](BUILDING.md). A full Managed folder resolves
+additional name-only lookups to specific assemblies, changing the generated rows. Check the same built plugin against
+both supported client subsets. Compatibility adapters in `NativeClientApi` declare exact signature pairs in
+`client-bindings.extra.txt`, with 37.0 first and 37.2 second. Startup accepts a pair when either signature has a body
+on its declaring type. A missing pair blocks startup like any other required binding.
+
 Keep results deterministic: fixed seeds, no network, and no result that depends on the clock. A test that sometimes
 fails gets fixed or removed, never re-run until green.

@@ -30,12 +30,16 @@ internal static partial class Program
         string hash = fixture.GetProperty("poolHash").GetString();
         var policy = (OfflinePoolPolicy)typeof(OfflinePoolPolicy).GetMethod("Parse", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
             .Invoke(null, new object[] { XDocument.Load("tests/goldens/pools/" + hash + ".xml") });
+        // This historical deck predates Felbat's history enrollment.
+        var historicalFelbat = Cards.FromId("EDR_892").Clone();
+        historicalFelbat.ConsumesHistory = false;
         var game = new SabberStoneCore.Model.Game(new GameConfig {
             Player1Name = "Player", Player2Name = "RocketRhoda",
             Player1HeroClass = hero1.Class, Player1HeroCard = hero1,
             Player2HeroClass = hero2.Class, Player2HeroCard = hero2,
             Player1Deck = human.GetProperty("cards").EnumerateArray().Select(c => Cards.FromId(c.GetString())).ToList(),
-            Player2Deck = npc.GetProperty("cards").EnumerateArray().Select(c => Cards.FromId(c.GetString())).ToList(),
+            Player2Deck = npc.GetProperty("cards").EnumerateArray().Select(c =>
+                c.GetString() == historicalFelbat.Id ? historicalFelbat : Cards.FromId(c.GetString())).ToList(),
             RandomSeed = fixture.GetProperty("engineSeed").GetInt32(), FormatType = FormatType.FT_WILD,
             StartPlayer = 1, Shuffle = true, SkipMulligan = false, History = true, EnableCorpses = true,
             Logging = false });

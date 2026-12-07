@@ -12,9 +12,10 @@ using SabberStoneCore.Tasks;
 
 namespace SabberStoneCore.CardSets.Client.Sets
 {
-    internal static class DragonSoulShattered
+    public static class DragonSoulShattered
     {
         internal const GameTag ChainRoot = (GameTag)32601, ChainOrder = (GameTag)32602;
+        public static bool IsInternalTag(GameTag tag) => tag == ChainRoot || tag == ChainOrder;
         internal static bool Essence(Card card) => card != null && card.Id.Length == 16 && card.Id.StartsWith("CATA_EVENT_110t")
             && card.Id[15] >= '2' && card.Id[15] <= '7';
         [StandardCard("CATA_EVENT_110", 123345)]

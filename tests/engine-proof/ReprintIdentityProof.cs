@@ -29,7 +29,8 @@ internal static class ReprintIdentityProof
             ("PlayedHistoryAcrossPrintings", Unpinned_PlayedHistoryAcrossPrintings),
             ("LiteralNamesListEveryPrinting", Unpinned_LiteralNamesListEveryPrinting),
             ("PlayedMinionHistoryAcrossPrintings", Unpinned_PlayedMinionHistoryAcrossPrintings),
-            ("MinionPoolSamplingRedraw", Unpinned_MinionPoolSamplingRedraw) })
+            ("MinionPoolSamplingRedraw", Unpinned_MinionPoolSamplingRedraw),
+            ("ClassicNameCollisionSafety", Unpinned_ClassicNameCollisionSafety) })
             try { part(); Console.WriteLine("PASS Unpinned_ReprintIdentity " + name); }
             catch (Exception e) { failures.Add(name + ": " + e.Message); }
         if (failures.Count != 0) throw new Exception(string.Join("\n", failures));
@@ -282,11 +283,39 @@ internal static class ReprintIdentityProof
         foreach (var (a, b) in new[] { ("CORE_EX1_289", "EX1_289"), ("CORE_EX1_287", "EX1_287"), ("CORE_EX1_610", "EX1_610"), ("CORE_EX1_611", "EX1_611") })
             Verify(Cards.FromId(a).IsSameCardAs(Cards.FromId(b)) && Cards.FromId(b).IsSameCardAs(Cards.FromId(a)), a + " and " + b + " are one card");
         Verify(!Cards.FromId("EX1_289").IsSameCardAs(Cards.FromId("EX1_287")), "Ice Barrier and Counterspell are different cards");
-        // Every collectible same-name same-type pair is one card (heroes excluded: skins share names). No group is a different card in our facts. Excluded: cards other proofs inject at run time (ids with _PROOF_, copies of real cards made after card load).
-        var split = Cards.All.Where(c => c.Collectible && c.Type != CardType.HERO && !c.Id.Contains("_PROOF_")).GroupBy(c => (c.Name, c.Type)).Where(g => g.Select(c => c.Identity).Distinct().Count() > 1)
+        // Every collectible same-name same-type pair is one card (heroes excluded: skins share names; VAN_ excluded: localized display names). No group is a different card in our facts. Excluded: cards other proofs inject at run time (ids with _PROOF_, copies of real cards made after card load).
+        var split = Cards.All.Where(c => c.Collectible && c.Type != CardType.HERO && !c.Id.Contains("_PROOF_") && !c.Id.StartsWith("VAN_", StringComparison.Ordinal)).GroupBy(c => (c.Name, c.Type)).Where(g => g.Select(c => c.Identity).Distinct().Count() > 1)
             .Select(g => g.Key.Name + ": " + string.Join(",", g.Select(c => c.Id))).ToArray();
         Verify(split.Length == 0, "collectible same-name same-type cards with different identities: " + string.Join("; ", split));
         int c1413 = Cards.All.Count(c => c[(GameTag)1413] != 0), c858 = Cards.All.Count(c => c[(GameTag)858] != 0);
         Console.WriteLine($"PASS Unpinned_ReprintIdentity data: {linked.Count} linked cards ({sameName} same-name, 0 cross-name) from tag 1413 on {c1413} and tag 858 on {c858} rows; {linked.Values.Distinct().Count()} roots");
+    }
+
+    private static void Unpinned_ClassicNameCollisionSafety()
+    {
+        Card Secret(string id, int dbf, string name) => new Card(id, dbf, new[] {
+            new Tag(GameTag.CARDNAME, name),
+            new Tag(GameTag.CARDTYPE, (int)CardType.SPELL),
+            new Tag(GameTag.COLLECTIBLE, 1),
+            new Tag(GameTag.SECRET, 1),
+            new Tag(GameTag.CLASS, (int)CardClass.MAGE),
+        }, new Dictionary<PlayReq, int>(), Array.Empty<string>(), Array.Empty<Tag>());
+
+        var vanA = Secret("VAN_EX1_289", 68401, "Edited Secret");
+        var vanB = Secret("VAN_EX1_287", 68402, "Edited Secret");
+        var stdA = Secret("EX1_289_PROOF_A", 990001, "Edited Secret");
+        var stdB = Secret("CORE_EX1_289_PROOF_B", 990002, "Edited Secret");
+        var all = new[] { vanA, vanB, stdA, stdB };
+        var byId = all.ToDictionary(c => c.Id, StringComparer.Ordinal);
+        var compute = typeof(CardIdentity).GetMethod("ComputeRoots", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
+            ?? throw new Exception("CardIdentity.ComputeRoots missing");
+        var roots = (Dictionary<int, int>)compute.Invoke(null, new object[] { all, byId });
+        int Root(Card c) => roots.TryGetValue(c.AssetId, out int r) ? r : c.AssetId;
+        Verify(Root(vanA) == vanA.AssetId && Root(vanB) == vanB.AssetId && Root(vanA) != Root(vanB),
+            "distinct VAN_ Secrets sharing a display name must not merge");
+        Verify(Root(vanA) != Root(stdA) && Root(vanB) != Root(stdA),
+            "VAN_ Secrets must not merge with non-VAN_ cards via name fallback");
+        Verify(Root(stdA) == Root(stdB),
+            "non-VAN_ collectible cards sharing (Name, Type) still merge");
     }
 }

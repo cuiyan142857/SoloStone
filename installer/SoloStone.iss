@@ -208,9 +208,11 @@ begin
       '', SW_SHOWNORMAL, ewWaitUntilTerminated, Code);
     Result := Result and (Code = 0);
   end;
-  { Exit 6: the firewall prompt was cancelled or timed out. The rules go first, so nothing was removed. }
+  { Exit 6: the firewall prompt was cancelled or timed out. A copy with many programs is several batches, each
+    its own prompt, so an earlier batch may already have removed its rules before a later one was declined; a
+    batch that found its rules already absent still exits zero, so this says may, not did. }
   if (not Result) and (Code = 6) then
-    MsgBox('Permission wasn''t given, so nothing was removed. Click Uninstall again.', mbInformation, MB_OK)
+    MsgBox('Permission wasn''t given. If Windows asked more than once, some SoloStone firewall rules may already have been removed. Click Uninstall again to finish.', mbInformation, MB_OK)
   else if not Result then
     MsgBox('Uninstall stopped. Your saves are kept.' + #13#10#13#10 + 'To fix it, run:' + #13#10 + 'SoloStone.exe recover --root "' + Root + '"', mbError, MB_OK);
 end;

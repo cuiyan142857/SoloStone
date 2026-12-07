@@ -14,9 +14,9 @@ internal static class LocalRematch
 
     // The matchmaker request for the player's next ladder match: ladder state and match history only (seam S7).
     internal static MatchRequest Request(LocalProfile profile, IReadOnlyList<LocalMatchRecord> matches, NpcDeckLibrary decks,
-        int depth, NpcLegendField legend, double? placementRating = null)
+        int depth, NpcLegendField legend, double? placementRating = null, bool classic = false)
     {
-        var ladder = profile.Ladder;
+        var ladder = classic ? profile.ClassicLadder : profile.Ladder;
         int? legendNumber = ladder.LegendReached && legend != null ? legend.LegendNumber(ladder.Rating, matches.Count) : (int?)null;
         // The save's NPC difficulty shapes every ladder pick and rematch (NpcDifficulty.cs); Hard is today's matchmaker.
         return new MatchRequest(profile.NpcProfileSeed, matches.Count, ladder.StarIndex, placementRating ?? ladder.Rating, legendNumber,
@@ -33,14 +33,14 @@ internal static class LocalRematch
 
     // Use a parallel Hard draw for placement stars. Its rating and queue history advance independently of matchmaking.
     // A save that has only played Hard keeps using the original draw for both.
-    internal static LocalPlacementOpponent PlacementOpponent(LocalProfile profile, LadderMatchmaker matchmaker, NpcEncounter encounter, bool rematch)
+    internal static LocalPlacementOpponent PlacementOpponent(LocalProfile profile, LadderMatchmaker matchmaker, NpcEncounter encounter, bool rematch, bool classic = false)
     {
-        var ladder = profile.Ladder;
+        var ladder = classic ? profile.ClassicLadder : profile.Ladder;
         if (matchmaker == null || encounter == null || ladder.PlacementGames >= LadderRules.PlacementLength) return null;
-        double? rating = profile.PlacementRating;
+        double? rating = classic ? profile.ClassicPlacementRating : profile.PlacementRating;
         if (!rating.HasValue && encounter.Difficulty == null) return null;
-        var request = Request(profile, profile.RankedHistory, matchmaker.World.Catalogs.Decks,
-            Math.Max(matchmaker.Rules.HistoryDepth, LadderMatchmaker.MaxRematchSeries), matchmaker.Legend, rating ?? ladder.Rating);
+        var request = Request(profile, classic ? profile.ClassicRankedHistory : profile.RankedHistory, matchmaker.World.Catalogs.Decks,
+            Math.Max(matchmaker.Rules.HistoryDepth, LadderMatchmaker.MaxRematchSeries), matchmaker.Legend, rating ?? ladder.Rating, classic);
         var last = rematch ? request.History.LastOrDefault() : null;
         var reference = (last == null ? null : matchmaker.Rematch(request, last.NpcId, last.DeckId, out _)) ?? matchmaker.Next(request);
         return new LocalPlacementOpponent { NpcId = reference.Npc.Id, DeckId = reference.Deck.Id, Rating = reference.Rating };
@@ -67,10 +67,12 @@ internal static class LocalRematch
         if (refusal != null) return null;
         // The ladder queue's history: Ranked only, like TryWorldEncounter (same match index and drift epoch). The last match is
         // Ranked (refused above otherwise), so it is also the newest row here.
-        var matches = profile.RankedHistory;
+        bool classic = last.Mode == CasualRules.ClassicRanked;
+        if (classic && !FairPackRules.IsKnown(FairPackRules.Classic)) { refusal = "Classic is unavailable on this client"; return null; }
+        var matches = classic ? profile.ClassicRankedHistory : profile.RankedHistory;
         // The series count reads this history: never fewer rows than the cap, whatever the queue windows are tuned to.
         int depth = Math.Max(matchmaker.Rules.HistoryDepth, LadderMatchmaker.MaxRematchSeries);
-        var request = Request(profile, matches, matchmaker.World.Catalogs.Decks, depth, matchmaker.Legend);
+        var request = Request(profile, matches, matchmaker.World.Catalogs.Decks, depth, matchmaker.Legend, classic: classic);
         return matchmaker.Rematch(request, last.NpcId, last.Opponent, out refusal);
     }
 }
@@ -137,7 +139,7 @@ public sealed partial class LocalProfile
         if (played == null || !played.PersonalDeck) return "played deck not recorded";
         LocalCustomDeck saved = data.CustomDecks.SingleOrDefault(deck => "custom:" + deck.Id == match.Deck);
         if (saved == null) return "deck deleted";
-        LocalDeck now = LedgerDeck(saved.Name, saved.Hero, saved.Cards, saved.Sideboards, false);
+        LocalDeck now = LedgerDeck(saved.Name, saved.Hero, saved.Cards, saved.Sideboards, false, saved.Format);
         bool same = now.Hero == played.StartingHero && SameCards(AchievementCards(now.CardIds), played.MainDeck)
             && SameCards(AchievementCards(now.Sideboards.SelectMany(row => row.Value)), played.Sideboards);
         return same ? null : "deck changed since the match";

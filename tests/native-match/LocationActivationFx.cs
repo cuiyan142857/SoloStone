@@ -37,7 +37,7 @@ internal static partial class Program
 
     private static void LocationActivationFx()
     {
-        var census = File.ReadAllLines("data/fx/empty-playeffect-37.0.0.254477.tsv").Skip(1).Select(l => l.Split('\t'))
+        var census = File.ReadAllLines(ClientTestInputs.EffectCensus).Skip(1).Select(l => l.Split('\t'))
             .ToDictionary(c => c[0], c => c[2]);
         var damaging = new HashSet<string>(); var noOption = new HashSet<string>();
         foreach (bool bot in new[] { false, true })

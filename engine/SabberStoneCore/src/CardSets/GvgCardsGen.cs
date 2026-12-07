@@ -90,7 +90,7 @@ namespace SabberStoneCore.CardSets
 			// --------------------------------------------------------
 			cards.Add("GVG_035", new CardDef(new Power
 			{
-				PowerTask = new AddCardTo("GVG_035", EntityType.DECK)
+				DeathrattleTask = new MoveToDeck(EntityType.SOURCE)
 			}));
 
 			// ----------------------------------------- MINION - DRUID
@@ -260,7 +260,7 @@ namespace SabberStoneCore.CardSets
 			// --------------------------------------------------------
 			cards.Add("GVG_041a", new CardDef(new Dictionary<PlayReq, int>() {{PlayReq.REQ_TARGET_TO_PLAY,0},{PlayReq.REQ_MINION_TARGET,0}}, new Power
 			{
-				PowerTask = new AddEnchantmentTask("GVG_041c", EntityType.SOURCE)
+				PowerTask = new AddEnchantmentTask("GVG_041c", EntityType.TARGET)
 			}));
 
 			// ------------------------------------------ SPELL - DRUID
@@ -312,7 +312,7 @@ namespace SabberStoneCore.CardSets
 			cards.Add("GVG_048", new CardDef(new Power
 			{
 				PowerTask = ComplexTask.Create(
-					new IncludeTask(EntityType.MINIONS),
+					new IncludeTask(EntityType.MINIONS_NOSOURCE),
 					new FilterStackTask(SelfCondition.IsRace(Race.MECHANICAL)),
 					new AddEnchantmentTask("GVG_048e", EntityType.STACK))
 			}));
@@ -328,10 +328,12 @@ namespace SabberStoneCore.CardSets
 			// --------------------------------------------------------
 			cards.Add("GVG_049", new CardDef(new Power
 			{
-				// TODO [GVG_049] Gahz'rilla && Test: Gahz'rilla_GVG_049
 				InfoCardId = "GVG_049e",
-				//PowerTask = null,
-				//Trigger = null,
+				Trigger = new Trigger(TriggerType.TAKE_DAMAGE)
+				{
+					TriggerSource = TriggerSource.SELF,
+					SingleTask = new AddEnchantmentTask("GVG_049e", EntityType.SOURCE)
+				}
 			}));
 
 			// ---------------------------------------- MINION - HUNTER
@@ -356,9 +358,10 @@ namespace SabberStoneCore.CardSets
 			// --------------------------------------------------------
 			cards.Add("GVG_017", new CardDef(new Power
 			{
-				// TODO [GVG_017] Call Pet && Test: Call Pet_GVG_017
-				//PowerTask = null,
-				//Trigger = null,
+				PowerTask = ComplexTask.Create(
+					new DrawTask(true),
+					new FilterStackTask(SelfCondition.IsRace(Race.BEAST)),
+					new AddAuraEffect(Effects.ReduceCost(4), EntityType.STACK))
 			}));
 
 			// ----------------------------------------- SPELL - HUNTER
@@ -458,9 +461,7 @@ namespace SabberStoneCore.CardSets
 			// --------------------------------------------------------
 			cards.Add("GVG_049e", new CardDef(new Power
 			{
-				// TODO [GVG_049e] Might of Zul'Farrak && Test: Might of Zul'Farrak_GVG_049e
-				//PowerTask = null,
-				//Trigger = null,
+				Enchant = new Enchant(ATK.Effect(EffectOperator.MUL, 2))
 			}));
 
 		}
@@ -498,7 +499,7 @@ namespace SabberStoneCore.CardSets
 			// [GVG_007] Flame Leviathan - COST:7 [ATK:7/HP:7]
 			// - Race: mechanical, Set: gvg, Rarity: legendary
 			// --------------------------------------------------------
-			// Text: When you draw this, deal 2 damage to all characters.
+			// Text: <b>Rush</b>. When you draw this, deal 2 damage to all characters except Mechs.
 			// --------------------------------------------------------
 			// GameTag:
 			// - ELITE = 1
@@ -506,8 +507,10 @@ namespace SabberStoneCore.CardSets
 			// --------------------------------------------------------
 			cards.Add("GVG_007", new CardDef(new Power
 			{
-				// TODO Test: Flame Leviathan_GVG_007
-				TopdeckTask = new DamageTask(2, EntityType.ALLMINIONS)
+				TopdeckTask = ComplexTask.Create(
+					new IncludeTask(EntityType.ALL),
+					new FilterStackTask(SelfCondition.IsNotRace(Race.MECHANICAL)),
+					new DamageTask(2, EntityType.STACK))
 			}));
 
 			// ------------------------------------------ MINION - MAGE
@@ -521,8 +524,7 @@ namespace SabberStoneCore.CardSets
 			// --------------------------------------------------------
 			cards.Add("GVG_122", new CardDef(new Power
 			{
-				// TODO [GVG_122] Wee Spellstopper && Test: Wee Spellstopper_GVG_122
-				//Aura = new Aura(AuraType.ADJACENT, new Effect(GameTag.CANT_BE_TARGETED_BY_SPELLS, EffectOperator.SET))
+				Aura = new AdjacentAura(Effects.CantBeTargetedBySpellsAndHeroPowers)
 			}));
 
 			// ------------------------------------------ MINION - MAGE
@@ -800,10 +802,16 @@ namespace SabberStoneCore.CardSets
 			// --------------------------------------------------------
 			cards.Add("GVG_014", new CardDef(new Dictionary<PlayReq, int>() {{PlayReq.REQ_TARGET_IF_AVAILABLE,0},{PlayReq.REQ_MINION_TARGET,0}}, new Power
 			{
-				// TODO [GVG_014] Vol'jin && Test: Vol'jin_GVG_014
 				InfoCardId = "GVG_014a",
-				//PowerTask = null,
-				//Trigger = null,
+				// Both minions take the other's current Health as their new, undamaged Health.
+				PowerTask = new CustomTask((g, c, s, t, stack) =>
+				{
+					if (!(s is Minion self) || !(t is Minion other)) return;
+					int selfHealth = self.Health, otherHealth = other.Health;
+					var enchantment = SabberStoneCore.Model.Cards.FromId("GVG_014a");
+					Generic.AddEnchantmentBlock(g, enchantment, self, self, otherHealth);
+					Generic.AddEnchantmentBlock(g, enchantment, self, other, selfHealth);
+				})
 			}));
 
 			// ---------------------------------------- MINION - PRIEST
@@ -816,7 +824,7 @@ namespace SabberStoneCore.CardSets
 			{
 				Trigger = new Trigger(TriggerType.HEAL)
 				{
-					TriggerSource = TriggerSource.MINIONS,
+					TriggerSource = TriggerSource.ALL_MINIONS,
 					SingleTask = ComplexTask.Create(
 						new RandomTask(1, EntityType.ENEMIES),
 						new DamageTask(1, EntityType.STACK))
@@ -917,9 +925,7 @@ namespace SabberStoneCore.CardSets
 			// --------------------------------------------------------
 			cards.Add("GVG_014a", new CardDef(new Power
 			{
-				// TODO [GVG_014a] Shadowed && Test: Shadowed_GVG_014a
-				//PowerTask = null,
-				//Trigger = null,
+				Enchant = Enchants.Enchants.SetHealthScriptTag
 			}));
 
 			// ----------------------------------- ENCHANTMENT - PRIEST
@@ -962,9 +968,12 @@ namespace SabberStoneCore.CardSets
 			// --------------------------------------------------------
 			cards.Add("GVG_025", new CardDef(new Power
 			{
-				// TODO [GVG_025] One-eyed Cheat && Test: One-eyed Cheat_GVG_025
-				//PowerTask = null,
-				//Trigger = null,
+				Trigger = new Trigger(TriggerType.SUMMON)
+				{
+					TriggerSource = TriggerSource.FRIENDLY,
+					Condition = SelfCondition.IsRace(Race.PIRATE),
+					SingleTask = new SetGameTagTask(GameTag.STEALTH, 1, EntityType.SOURCE)
+				}
 			}));
 
 			// ----------------------------------------- MINION - ROGUE
@@ -996,13 +1005,21 @@ namespace SabberStoneCore.CardSets
 			// --------------------------------------------------------
 			cards.Add("GVG_028", new CardDef(new Power
 			{
-				Trigger = new Trigger(TriggerType.CAST_SPELL)
-				{
-					TriggerSource = TriggerSource.ENEMY,
-					SingleTask = ComplexTask.Create(
-						new CopyTask(EntityType.TARGET, Zone.HAND),
-						new AddCardTo("GVG_028t", EntityType.OP_HAND))
-				}
+				// Two independent triggers: a full hand on one side must not cancel the other half.
+				// Gallywix's Coin "won't trigger Gallywix".
+				Trigger = new MultiTrigger(
+					new Trigger(TriggerType.CAST_SPELL)
+					{
+						TriggerSource = TriggerSource.ENEMY,
+						Condition = new SelfCondition(me => me.Card.Id != "GVG_028t"),
+						SingleTask = new CopyTask(EntityType.TARGET, Zone.HAND)
+					},
+					new Trigger(TriggerType.CAST_SPELL)
+					{
+						TriggerSource = TriggerSource.ENEMY,
+						Condition = new SelfCondition(me => me.Card.Id != "GVG_028t"),
+						SingleTask = new AddCardTo("GVG_028t", EntityType.OP_HAND)
+					})
 			}));
 
 			// ----------------------------------------- MINION - ROGUE
@@ -1060,10 +1077,24 @@ namespace SabberStoneCore.CardSets
 			cards.Add("GVG_047", new CardDef(new Dictionary<PlayReq, int>() {{PlayReq.REQ_ENEMY_TARGET,0},{PlayReq.REQ_MINION_TARGET,0}}, new Power
 			{
 				PowerTask = ComplexTask.DestroyRandomTargets(1, EntityType.OP_MINIONS),
-				ComboTask = ComplexTask.Create(
-					new RandomTask(1, EntityType.OP_MINIONS),
-					new IncludeTask(EntityType.OP_WEAPON, null, true),
-					new DestroyTask(EntityType.STACK))
+				// Combo: also the weapon, even when there is no minion to destroy (an empty random pick must not end the task).
+				ComboTask = new CustomTask((g, c, s, t, stack) =>
+				{
+					var minions = IncludeTask.GetEntities(EntityType.OP_MINIONS, c, s, t, null);
+					if (minions.Count > 0)
+					{
+						var victim = minions[g.Random.Next(minions.Count)];
+						g.OnRandomHappened(true);
+						Actions.DeathContextRules.RecordDestroy(victim, s);
+						victim.Destroy();
+					}
+					var weapon = c.Opponent.Hero.Weapon;
+					if (weapon != null)
+					{
+						Actions.DeathContextRules.RecordDestroy(weapon, s);
+						weapon.Destroy();
+					}
+				})
 			}));
 
 			// ----------------------------------------- WEAPON - ROGUE
@@ -1078,7 +1109,7 @@ namespace SabberStoneCore.CardSets
 			// --------------------------------------------------------
 			cards.Add("GVG_024", new CardDef(new Power
 			{
-				Aura = new AdaptiveEffect(GameTag.ATK, EffectOperator.ADD, p => p.Controller.BoardZone.Any(m => m.IsRace(Race.MECHANICAL)) ? 2 : 0)
+				Aura = new AdaptiveEffect(GameTag.ATK, EffectOperator.ADD, p => p.Controller.BoardZone.AnyInteractable(m => m.IsRace(Race.MECHANICAL)) ? 2 : 0)
 			}));
 
 		}
@@ -1192,16 +1223,20 @@ namespace SabberStoneCore.CardSets
 			// --------------------------------------------------------
 			cards.Add("GVG_029", new CardDef(new Power
 			{
-				// TODO Test: Ancestor's Call_GVG_029
-				PowerTask = ComplexTask.Create(
-					new IncludeTask(EntityType.HAND),
-					new FilterStackTask(SelfCondition.IsMinion),
-					new RandomTask(1, EntityType.STACK),
-					new SummonStackTask(true),
-					new IncludeTask(EntityType.OP_HAND),
-					new FilterStackTask(SelfCondition.IsMinion),
-					new RandomTask(1, EntityType.STACK),
-					new SummonStackTask(true))
+				// Each hand is handled on its own: an empty hand or a full board on one side never cancels the other side.
+				PowerTask = new CustomTask((g, c, s, t, stack) =>
+				{
+					foreach (var owner in new[] { c, c.Opponent })
+					{
+						if (owner.BoardZone.IsFull) continue;
+						var minions = owner.HandZone.GetAll(card => card.Card.Type == CardType.MINION);
+						if (minions.Length == 0) continue;
+						var pick = minions[g.Random.Next(minions.Length)];
+						g.OnRandomHappened(true);
+						owner.HandZone.Remove(pick);
+						Generic.SummonBlock(g, (Minion)pick, -1, s);
+					}
+				})
 			}));
 
 			// ----------------------------------------- SPELL - SHAMAN
@@ -1321,9 +1356,12 @@ namespace SabberStoneCore.CardSets
 			// --------------------------------------------------------
 			cards.Add("GVG_077", new CardDef(new Power
 			{
-				// TODO [GVG_077] Anima Golem && Test: Anima Golem_GVG_077
-				//PowerTask = null,
-				//Trigger = null,
+				Trigger = new Trigger(TriggerType.TURN_END)
+				{
+					EitherTurn = true,
+					Condition = SelfCondition.IsBoardCount(1),
+					SingleTask = new DestroyTask(EntityType.SOURCE)
+				}
 			}));
 
 			// --------------------------------------- MINION - WARLOCK
@@ -1374,7 +1412,7 @@ namespace SabberStoneCore.CardSets
 						RelaCondition.IsFriendly,
 						RelaCondition.IsOther(SelfCondition.IsRace(Race.DEMON))),
 					new FlagTask(true, new AddEnchantmentTask("GVG_019e", EntityType.TARGET)),
-					new FlagTask(false, new DamageTask(2, EntityType.TARGET)))
+					new FlagTask(false, new DamageTask(5, EntityType.TARGET, true)))
 			}));
 
 			// ---------------------------------------- SPELL - WARLOCK
@@ -1389,10 +1427,11 @@ namespace SabberStoneCore.CardSets
 			// --------------------------------------------------------
 			cards.Add("GVG_045", new CardDef(new Dictionary<PlayReq, int>() {{PlayReq.REQ_TARGET_TO_PLAY,0},{PlayReq.REQ_MINION_TARGET,0}}, new Power
 			{
+				// One Imp per damage actually dealt: a Divine Shield or Immunity absorbs it (no Imps), overkill and Spell Damage count.
 				PowerTask = ComplexTask.Create(
 					new MathRandTask(2, 4),
-					new DamageNumberTask(EntityType.TARGET, true),
-					new EnqueueNumberTask(new SummonTask("GVG_045t"), true))
+					new ImpLosionDamageTask(),
+					new EnqueueNumberTask(new SummonTask("GVG_045t")))
 			}));
 
 		}
@@ -1532,9 +1571,28 @@ namespace SabberStoneCore.CardSets
 			// --------------------------------------------------------
 			cards.Add("GVG_050", new CardDef(new Dictionary<PlayReq, int>() {{PlayReq.REQ_MINIMUM_TOTAL_MINIONS,1}}, new Power
 			{
-				// TODO [GVG_050] Bouncing Blade && Test: Bouncing Blade_GVG_050
-				//PowerTask = null,
-				//Trigger = null,
+				// Each hit picks a random minion that can still lose a Divine Shield or Health (an Immune, untouchable or
+				// Commanding-Shout-floored one could never end the loop), and the loop stops as soon as any minion has died.
+				// Retail caps the spell at 80 hits.
+				PowerTask = new CustomTask((g, c, s, t, stack) =>
+				{
+					var spell = s as IPlayable;
+					for (int hits = 0; hits < 80; hits++)
+					{
+						var pool = new List<Minion>();
+						foreach (var board in new[] { g.Player1.BoardZone.Interactable, g.Player2.BoardZone.Interactable })
+							foreach (var m in board)
+								if (!m.ToBeDestroyed && m.Health > 0 && !m.IsImmune
+									&& (m.HasDivineShield || m.Health > m[GameTag.HEALTH_MINIMUM]))
+									pool.Add(m);
+						if (pool.Count == 0) return;
+						var hit = pool[g.Random.Next(pool.Count)];
+						g.OnRandomHappened(true);
+						Generic.DamageCharFunc.Invoke(spell, hit, 1, true);
+						// untouchable-ok: Damage resolution must observe every pending death.
+						if (g.Player1.BoardZone.Any(m => m.ToBeDestroyed || m.Health <= 0) || g.Player2.BoardZone.Any(m => m.ToBeDestroyed || m.Health <= 0)) return;
+					}
+				})
 			}));
 
 			// ---------------------------------------- SPELL - WARRIOR
@@ -1550,7 +1608,7 @@ namespace SabberStoneCore.CardSets
 			cards.Add("GVG_052", new CardDef(new Dictionary<PlayReq, int>() {{PlayReq.REQ_TARGET_TO_PLAY,0},{PlayReq.REQ_MINION_TARGET,0}}, new Power
 			{
 				PowerTask = new DestroyTask(EntityType.TARGET),
-				Aura = new AdaptiveCostEffect(p => p.Controller.BoardZone.Any(m => m.Damage > 0) ? 4 : 0)
+				Aura = new AdaptiveCostEffect(p => p.Controller.BoardZone.AnyInteractable(m => m.Damage > 0) ? 4 : 0)
 			}));
 
 			// --------------------------------------- WEAPON - WARRIOR
@@ -1665,7 +1723,7 @@ namespace SabberStoneCore.CardSets
 			cards.Add("GVG_013", new CardDef(new Power
 			{
 				Aura = new AdaptiveEffect(GameTag.ATK, EffectOperator.ADD,
-					p => p.Controller.BoardZone.Any(m => m.IsRace(Race.MECHANICAL)) ? 2 : 0)
+					p => p.Controller.BoardZone.AnyInteractable(m => m.IsRace(Race.MECHANICAL)) ? 2 : 0)
 			}));
 
 			// --------------------------------------- MINION - NEUTRAL
@@ -1676,9 +1734,14 @@ namespace SabberStoneCore.CardSets
 			// --------------------------------------------------------
 			cards.Add("GVG_016", new CardDef(new Power
 			{
-				// TODO [GVG_016] Fel Reaver && Test: Fel Reaver_GVG_016
-				//PowerTask = null,
-				//Trigger = null,
+				Trigger = new Trigger(TriggerType.PLAY_CARD)
+				{
+					TriggerSource = TriggerSource.ENEMY,
+					SingleTask = ComplexTask.Create(
+						new MoveToGraveYard(EntityType.TOPCARDFROMDECK),
+						new MoveToGraveYard(EntityType.TOPCARDFROMDECK),
+						new MoveToGraveYard(EntityType.TOPCARDFROMDECK))
+				}
 			}));
 
 			// --------------------------------------- MINION - NEUTRAL
@@ -1779,9 +1842,7 @@ namespace SabberStoneCore.CardSets
 			// --------------------------------------------------------
 			cards.Add("GVG_074", new CardDef(new Power
 			{
-				// TODO [GVG_074] Kezan Mystic && Test: Kezan Mystic_GVG_074
-				//PowerTask = null,
-				//Trigger = null,
+				PowerTask = SpecificTask.KezanMystic
 			}));
 
 			// --------------------------------------- MINION - NEUTRAL
@@ -1834,7 +1895,8 @@ namespace SabberStoneCore.CardSets
 			{
 				DeathrattleTask = ComplexTask.Create(
 					ComplexTask.GetRandomEntourageCardToHand(),
-					ComplexTask.GetRandomEntourageCardToHand(true))
+					new RandomEntourageTask(1, true),
+					new AddStackTo(EntityType.OP_HAND))
 			}));
 
 			// --------------------------------------- MINION - NEUTRAL
@@ -1961,9 +2023,10 @@ namespace SabberStoneCore.CardSets
 			// --------------------------------------------------------
 			cards.Add("GVG_092", new CardDef(new Power
 			{
-				// TODO [GVG_092] Gnomish Experimenter && Test: Gnomish Experimenter_GVG_092
-				//PowerTask = null,
-				//Trigger = null,
+				PowerTask = ComplexTask.Create(
+					new DrawTask(true),
+					new FilterStackTask(SelfCondition.IsMinion, SelfCondition.IsInZone(Zone.HAND)),
+					new ChangeEntityTask("GVG_092t", EntityType.STACK, true))
 			}));
 
 			// --------------------------------------- MINION - NEUTRAL
@@ -1985,14 +2048,11 @@ namespace SabberStoneCore.CardSets
 			// --------------------------------------------------------
 			cards.Add("GVG_094", new CardDef(new Power
 			{
-				PowerTask = ComplexTask.Create(
-					new FuncNumberTask(p =>
-					{
-						Controller controller = p.Controller;
-						int diffHands = 3 - controller.HandZone.Count;
-						return diffHands > 0 ? diffHands : 0;
-					}),
-					new EnqueueNumberTask(new DrawTask())),
+				Trigger = new Trigger(TriggerType.TURN_END)
+				{
+					EitherTurn = true,
+					SingleTask = SpecificTask.Jeeves
+				}
 			}));
 
 			// --------------------------------------- MINION - NEUTRAL
@@ -2041,12 +2101,11 @@ namespace SabberStoneCore.CardSets
 			// --------------------------------------------------------
 			cards.Add("GVG_097", new CardDef(new Power
 			{
-				// TODO [GVG_097] Lil' Exorcist && Test: Lil' Exorcist_GVG_097
-				//PowerTask = ComplexTask.Create(
-				//	new IncludeTask(EntityType.OP_MINIONS),
-				//	new FilterStackTask(SelfCondition.IsDeathrattleMinion),
-				//	new CountTask(EntityType.STACK),
-				//	new AddEnchantmentTask("???", EntityType.SOURCE, true))
+				PowerTask = ComplexTask.Create(
+					new IncludeTask(EntityType.OP_MINIONS),
+					new FilterStackTask(SelfCondition.IsDeathrattleMinion),
+					new CountTask(EntityType.STACK),
+					new EnqueueNumberTask(new AddEnchantmentTask("GVG_102e", EntityType.SOURCE)))
 			}));
 
 			// --------------------------------------- MINION - NEUTRAL
@@ -2123,11 +2182,10 @@ namespace SabberStoneCore.CardSets
 			// --------------------------------------------------------
 			cards.Add("GVG_104", new CardDef(new Power
 			{
-				// TODO Test: Hobgoblin_GVG_104
-				Trigger = new Trigger(TriggerType.SUMMON)
+				Trigger = new Trigger(TriggerType.PLAY_MINION)
 				{
 					TriggerSource = TriggerSource.FRIENDLY,
-					Condition = SelfCondition.IsTagValue(GameTag.ATK, 1),
+					Condition = new SelfCondition(me => me is Minion played && played.AttackDamage == 1),
 					SingleTask = new AddEnchantmentTask("GVG_104a", EntityType.TARGET)
 				}
 			}));
@@ -2181,9 +2239,7 @@ namespace SabberStoneCore.CardSets
 			// --------------------------------------------------------
 			cards.Add("GVG_107", new CardDef(new Power
 			{
-				// TODO [GVG_107] Enhance-o Mechano && Test: Enhance-o Mechano_GVG_107
-				//PowerTask = null,
-				//Trigger = null,
+				PowerTask = Client.Sets.WildGvgTasks.EnhanceOMechano
 			}));
 
 			// --------------------------------------- MINION - NEUTRAL
@@ -2202,9 +2258,7 @@ namespace SabberStoneCore.CardSets
 			// --------------------------------------------------------
 			cards.Add("GVG_108", new CardDef(new Dictionary<PlayReq, int>() {{PlayReq.REQ_TARGET_IF_AVAILABLE,0},{PlayReq.REQ_FRIENDLY_TARGET,0},{PlayReq.REQ_MINION_TARGET,0}}, new Power
 			{
-				// TODO [GVG_108] Recombobulator && Test: Recombobulator_GVG_108
-				//PowerTask = null,
-				//Trigger = null,
+				PowerTask = Client.Sets.WildGvgTasks.Recombobulator
 			}));
 
 			// --------------------------------------- MINION - NEUTRAL
@@ -2248,9 +2302,19 @@ namespace SabberStoneCore.CardSets
 			// --------------------------------------------------------
 			cards.Add("GVG_111", new CardDef(new Power
 			{
-				// TODO [GVG_111] Mimiron's Head && Test: Mimiron's Head_GVG_111
-				//PowerTask = null,
-				//Trigger = null,
+				Trigger = new Trigger(TriggerType.TURN_START)
+				{
+					SingleTask = ComplexTask.Create(
+						new IncludeTask(EntityType.MINIONS),
+						new FilterStackTask(SelfCondition.IsRace(Race.MECHANICAL)),
+						new CountTask(EntityType.STACK),
+						new NumberConditionTask(3, RelaSign.GEQ),
+						new FlagTask(true, ComplexTask.Create(
+							new IncludeTask(EntityType.MINIONS),
+							new FilterStackTask(SelfCondition.IsRace(Race.MECHANICAL)),
+							new DestroyTask(EntityType.STACK, true),
+							new SummonTask("GVG_111t"))))
+				}
 			}));
 
 			// --------------------------------------- MINION - NEUTRAL
@@ -2264,9 +2328,6 @@ namespace SabberStoneCore.CardSets
 			// --------------------------------------------------------
 			cards.Add("GVG_112", new CardDef(new Power
 			{
-				// TODO [GVG_112] Mogor the Ogre && Test: Mogor the Ogre_GVG_112
-				//PowerTask = null,
-				//Trigger = null,
 			}));
 
 			// --------------------------------------- MINION - NEUTRAL
@@ -2278,12 +2339,7 @@ namespace SabberStoneCore.CardSets
 			// GameTag:
 			// - ELITE = 1
 			// --------------------------------------------------------
-			cards.Add("GVG_113", new CardDef(new Power
-			{
-				// TODO [GVG_113] Foe Reaper 4000 && Test: Foe Reaper 4000_GVG_113
-				//PowerTask = null,
-				//Trigger = null,
-			}));
+			cards.Add("GVG_113", new CardDef { Configure = card => { card.Tags[CombatRules.Cleave] = 1; } });
 
 			// --------------------------------------- MINION - NEUTRAL
 			// [GVG_114] Sneed's Old Shredder - COST:8 [ATK:5/HP:7]
@@ -2356,7 +2412,7 @@ namespace SabberStoneCore.CardSets
 				Trigger = new Trigger(TriggerType.CAST_SPELL)
 				{
 					TriggerSource = TriggerSource.FRIENDLY,
-					Condition = SelfCondition.IsTagValue(GameTag.COST, 1),
+					Condition = Client.Sets.WildGvgTasks.PlayedSpellCosts(1),
 					SingleTask = ComplexTask.Create(
 						new RandomCardTask(CardType.INVALID, CardClass.INVALID, Race.MECHANICAL),
 						new AddStackTo(EntityType.HAND))
@@ -2393,9 +2449,11 @@ namespace SabberStoneCore.CardSets
 			// --------------------------------------------------------
 			cards.Add("GVG_119", new CardDef(new Power
 			{
-				// TODO [GVG_119] Blingtron 3000 && Test: Blingtron 3000_GVG_119
-				//PowerTask = null,
-				//Trigger = null,
+				PowerTask = ComplexTask.Create(
+					new RandomCardTask(CardType.WEAPON, CardClass.INVALID),
+					new WeaponTask(),
+					new RandomCardTask(CardType.WEAPON, CardClass.INVALID, opposite: true),
+					new WeaponTask(opponent: true))
 			}));
 
 			// --------------------------------------- MINION - NEUTRAL
@@ -2590,7 +2648,7 @@ namespace SabberStoneCore.CardSets
 			// --------------------------------------------------------
 			cards.Add("GVG_106e", new CardDef(new Power
 			{
-				Enchant = new OngoingEnchant(Effects.AttackHealth_N(21))
+				Enchant = new OngoingEnchant(Effects.AttackHealth_N(2))
 			}));
 
 			// ---------------------------------- ENCHANTMENT - NEUTRAL
@@ -2663,7 +2721,7 @@ namespace SabberStoneCore.CardSets
 			// --------------------------------------------------------
 			cards.Add("GVG_110t", new CardDef(new Power
 			{
-				PowerTask = ComplexTask.Create(
+				DeathrattleTask = ComplexTask.Create(
 					new RandomTask(1, EntityType.ENEMIES),
 					new MathRandTask(1, 4),
 					new DamageNumberTask(EntityType.STACK))
@@ -2680,12 +2738,8 @@ namespace SabberStoneCore.CardSets
 			// - ELITE = 1
 			// - CHARGE = 1
 			// --------------------------------------------------------
-			cards.Add("GVG_111t", new CardDef(new Power
-			{
-				// TODO [GVG_111t] V-07-TR-0N && Test: V-07-TR-0N_GVG_111t
-				//PowerTask = null,
-				//Trigger = null,
-			}));
+			// The client row stores Charge only; Mega-Windfury is in the text.
+			cards.Add("GVG_111t", new CardDef { Configure = card => { card.Tags[GameTag.MEGA_WINDFURY] = 1; } });
 
 			// ---------------------------------------- SPELL - NEUTRAL
 			// [GVG_028t] Gallywix's Coin (*) - COST:0

@@ -45,6 +45,8 @@ internal sealed class LocalTierRewardPlan
                         plan.Tiles.Add(new LocalTierRewardTile { Kind = LocalTierRewardTileKind.Pack,
                             Id = FairPackRules.NativeBoosterId(grant.Ref), Count = grant.Count });
                         break;
+                    case LocalTierGrantKind.Gold:
+                        plan.Captions.Add(grant.Count + " Gold"); break;
                     case LocalTierGrantKind.Token:
                         if (!new[] { "COMMON", "RARE", "EPIC", "LEGENDARY" }.Contains(grant.Ref))
                             throw new ArgumentException("Unknown milestone token rarity.", nameof(rewards));

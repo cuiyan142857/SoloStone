@@ -97,12 +97,14 @@ internal static class B18TMiscOskProof
         }
         {
             var g=GiftedDiscoverProof.New(7,CardClass.MAGE);var p=g.Player1;
-            for(int i=0;i<5;i++) {
+            Play(g,p,"TIME_700");
+            for(int i=0;i<4;i++) {
                 Play(g,p,"TLC_452t14");
-                Assert(p.SecretZone.Count==i+1 && p.SecretZone.Select(s=>s.Card.Id).Distinct().Count()==i+1,"t14 excludes already active Secrets");
+                Assert(p.SecretZone.Count==i+1 && p.SecretZone.Select(s=>s.Card.Id).Distinct().Count()==i+2,"t14 excludes already active Secrets");
             }
             Kill(g,p.BoardZone.First());var rng=g.Random.CaptureState();Play(g,p,"TLC_452t14");
-            Assert(p.SecretZone.Count==5 && g.Random.CaptureState().Equals(rng),"t14 at Secret cap consumes no pick or duplicate");
+            Assert(p.SecretZone.Count==4 && p.SecretZone.IsFull && g.Random.CaptureState().Equals(rng),
+                "t14 at shared Aura/Secret cap consumes no pick or duplicate");
         }
     }
     private static void Unpinned_Rerolls()

@@ -118,7 +118,10 @@ internal static partial class RewindProof
         foreach (int seat in new[] { 1, 2 })
         {
             var game = ReportFixture(seat); var player = game.CurrentPlayer;
-            new SabberStoneCore.Tasks.SimpleTasks.ReplaceHeroPower(Cards.FromId("END_000p")).Process(game, player, player.Hero, null);
+            int retired = player.Hero.HeroPower.Id;
+            if (player.HeroClass == CardClass.ROGUE) ImbueRules.Imbue(player, player.Hero);
+            else new ReplaceHeroPower(Cards.FromId("END_000p")).Process(game, player, player.Hero, null);
+            Check(player.Hero.HeroPower.Card.Id == "END_000p", "#240 Imbue installed Bronze");
             var eggs = new[] { Summon(player.Opponent, "DINO_410t3"), Summon(player.Opponent, "DINO_410t3"), Summon(player.Opponent, "DINO_410t4") };
             foreach (var egg in eggs) egg.ToBeDestroyed = true;
             game.DeathProcessingAndAuraUpdate();
@@ -133,6 +136,8 @@ internal static partial class RewindProof
             Answer(game, true);
             Check(ReferenceEquals(sink, game.RewindBoundaryDiagnostic), "#159 native diagnostic sink survives Rewind restore");
             player = game.CurrentPlayer;
+            Check(player.Hero.HeroPower.Card.Id == "END_000p" && game.IdEntityDic[retired].Zone == player.SetasideZone,
+                "#240 Rewind preserves the Imbued power and retires the old slot");
             Check(player.HandZone.Count == 1 && game.Rewind == null, "#159 retry retains one minion and exhausts Rewind");
             Balanced(game);
             End(game); End(game);

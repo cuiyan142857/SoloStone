@@ -4,11 +4,16 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using SabberStoneCore.Actions;
 using SabberStoneCore.Auras;
+using SabberStoneCore.Conditions;
+using GameTag = SabberStoneCore.Enums.GameTag;
+using SabberStoneCore.Identity;
 using SabberStoneCore.Kettle;
 using SabberStoneCore.Model.Entities;
 using SabberStoneCore.Triggers;
 using SabberStoneCore.Tasks;
+using SabberStoneCore.Tasks.SimpleTasks;
 
 namespace SabberStoneCore.Model.Snapshots
 {
@@ -35,11 +40,22 @@ namespace SabberStoneCore.Model.Snapshots
             var seen = new HashSet<object>(ReferenceEquality.Instance);
             foreach (Card card in Cards.All.OrderBy(c => c.Id, StringComparer.Ordinal))
                 Visit(card, "card/" + card.Id + "/v1", seen);
+            foreach (Card card in Loader.ClassicMatchCatalog.ScopedDefinitions.OrderBy(c => c.Id, StringComparer.Ordinal))
+                Visit(card, "classic/" + card.Id + "/v1", seen);
+            // These definitions formerly had a Beast predicate under the graveyard task chain.
+            Visit(ComplexTask.LegacySummonRandomDeadMinionChain(), "card/GIL_571/v1/<Power>k__BackingField/<PowerTask>k__BackingField", seen);
+            Visit(ComplexTask.LegacySummonRandomDeadMinionChain(), "card/ICC_825/v1/<Power>k__BackingField/<DeathrattleTask>k__BackingField", seen);
+            RegisterLegacyDeathCallbacks(seen);
             foreach (var recipe in Actions.AssembleRules.SummonRecipes)
             {
                 _keys.Add(recipe.Run, recipe.Key);
                 _definitions.Add(recipe.Key, recipe.Run);
             }
+            // Both historical taught tokens used the same callback, first encountered on the Treant.
+            const string taughtCastKey = "card/MEND_046t/v1/<Power>k__BackingField/<PowerTask>k__BackingField/_func";
+            Action<Game, Controller, IEntity, IPlayable, TaskStack> taughtCast = Actions.TaughtSpellRules.LegacyCast;
+            _keys.Add(taughtCast, taughtCastKey);
+            _definitions.Add(taughtCastKey, taughtCast);
             // Bus entries persist their ordinal beside these recipes; callback targets are graph
             // references, so restored subscription owners and trigger/aura owners stay identical.
             Handler<TriggerManager.TriggerHandler>("trigger/process/v1", typeof(Trigger), "Process");
@@ -51,6 +67,37 @@ namespace SabberStoneCore.Model.Snapshots
             Handler<TriggerManager.TriggerHandler>("switch/off/v1", typeof(SwitchingAura), "TurnOff");
             Handler<Action<IPowerHistoryEntry>>("history/add/v1", typeof(PowerHistory), "Add");
             Handler<EntityChangedEventHandler>("game/step/v1", typeof(GameEventManager), "EntityChangedEvent");
+        }
+
+        private void RegisterLegacyDeathCallbacks(HashSet<object> seen)
+        {
+            const string power = "/<Power>k__BackingField/<PowerTask>k__BackingField";
+            const string destroyed = "/_tasks/1/_selfConditions/1";
+            foreach (string id in new[] { "OG_133", "LOOT_187" })
+                Visit(SelfCondition.IsTagValue(GameTag.TO_BE_DESTROYED, 1), "card/" + id + "/v1" + power + destroyed, seen);
+
+            // The higher ranks were first visited through the lesser rank's hand-upgrade triggers.
+            const string upgrade = "/<Power>k__BackingField/<Trigger>k__BackingField/SingleTask/_tasks/5/_taskToDo/_tasks/1/_card";
+            string spellstone = "card/LOOT_507/v1";
+            for (int count = 2; count <= 4; count++, spellstone += upgrade)
+            {
+                int limit = count;
+                Visit(new FuncPlayablesTask(list =>
+                {
+                    var game = list[0].Game;
+                    game.OnRandomHappened(true);
+                    return list.Where(p => p is Minion && p.ToBeDestroyed).Select(p => p.Card)
+                        .Distinct(CardIdentity.Comparer).OrderBy(_ => game.Random.Next()).Take(limit)
+                        .Select(card => Entity.FromCard(list[0].Controller, Cards.FromId(card.Id))).ToList();
+                }), spellstone + power + "/_tasks/1", seen);
+            }
+
+            Visit(new CustomTask((g, c, s, t, stack) =>
+            {
+                Card enchantment = Cards.FromId("TRL_537e");
+                foreach (var minion in stack.Playables)
+                    Generic.AddEnchantmentBlock(g, enchantment, (IPlayable)s, s, 0, 0, minion.Id);
+            }), "card/TRL_537/v1" + power + "/_tasks/3", seen);
         }
 
         private void Handler<T>(string key, Type owner, string method) where T : Delegate

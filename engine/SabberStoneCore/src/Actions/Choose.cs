@@ -111,7 +111,29 @@ namespace SabberStoneCore.Actions
 						break;
 
 					case ChoiceAction.SUMMON:
-						if (!c.BoardZone.IsFull && RemoveFromZone(c, playable))
+						if (!c.BoardZone.IsFull && DiscoverTask.BasicTotemFor(playable.Card) is Card basicTotem)
+						{
+							// The choice card only shows the offer and stays set aside; the basic totem it shows is summoned.
+							IEntity summoner = g.IdEntityDic[DarkGifts.RecipeSource(g, c.Choice.SourceId)];
+							// A separate choice answer needs its source's POWER block so the client inherits its premium.
+							bool continuationBlock = g.History && g.PowerHistory.CurrentBlock == null;
+							if (continuationBlock)
+								g.PowerHistory.Add(PowerHistoryBuilder.BlockStart(BlockType.POWER, summoner.Id, "", 0, 0));
+							try
+							{
+								var totem = (Minion)Entity.FromCard(c, basicTotem, new EntityData
+								{
+									{GameTag.ZONE, (int)Zone.PLAY},
+									{GameTag.DISPLAYED_CREATOR, summoner.Id}
+								});
+								SummonBlock.Invoke(g, totem, -1, summoner);
+							}
+							finally
+							{
+								if (continuationBlock) g.PowerHistory.Add(PowerHistoryBuilder.BlockEnd());
+							}
+						}
+						else if (!c.BoardZone.IsFull && RemoveFromZone(c, playable))
 						{
 							SummonBlock.Invoke(g, (Minion)playable, -1, g.IdEntityDic[DarkGifts.RecipeSource(g, c.Choice.SourceId)]);
 						}
@@ -211,15 +233,14 @@ namespace SabberStoneCore.Actions
 						//if (c.Choice.ChoiceQueue.Count == 0)
 						if (c.Choice.NextChoice == null)
 						{
-							Card firstCard = g.IdEntityDic[c.Choice.LastChoice].Card.Clone();
-							Card secondCard = playable.Card;
-							Card zombeastCard = Card.CreateZombeastCard(in firstCard, in secondCard, g.History, g.IdEntityDic[c.Choice.SourceId].Card.Id == "TLC_EVENT_400");
-
 							bool storm = g.IdEntityDic[c.Choice.SourceId].Card.Id == "TLC_EVENT_400";
+							Card firstCard = g.IdEntityDic[c.Choice.LastChoice].Card;
+							Card secondCard = playable.Card;
+							Card zombeastCard = Card.CreateZombeastCard(in firstCard, in secondCard, g.History, storm);
                             IPlayable zombeast = storm ? Entity.FromCard(c, zombeastCard, new EntityData { [GameTag.ZONE] = (int)Zone.HAND,
                                 [GameTag.CREATOR] = c.Choice.SourceId, [GameTag.DISPLAYED_CREATOR] = c.Choice.SourceId }) : Entity.FromCard(in c, in zombeastCard);
                             if (storm) CostRules.AddModifier((Playable)zombeast, EffectOperator.SUB, 3);
-							zombeast[GameTag.DISPLAYED_CREATOR] = playable[GameTag.DISPLAYED_CREATOR];
+                            else zombeast[GameTag.DISPLAYED_CREATOR] = playable[GameTag.DISPLAYED_CREATOR];
 
 							AddHandPhase.Invoke(c, zombeast);
 							break;

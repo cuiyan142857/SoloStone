@@ -23,6 +23,11 @@ public sealed class GameRecord
     // Records written before the random pool policy existed carry none and replay on the frozen legacy lists.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string RandomPoolPolicyVersion { get; set; }
+    // Older fingerprints capture the shared ENTITY_ID tag of options created by a transform.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IndependentTransformOptionTags { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ResolvedChooseOneBranches { get; set; }
     public string Id { get; set; }
     public string Suite { get; set; }
     public string Player { get; set; }
@@ -198,7 +203,7 @@ public static class Simulation
         , DeckSpec playerDeck = null, DeckSpec opponentDeck = null,
         // Records a fresh game on the frozen pools without stamping the policy version: repairing the hashes of a record
         // that predates the random pool policy must not move it onto the new pools.
-        bool frozenRandomPools = false
+        bool frozenRandomPools = false, bool legacyTransformOptionTags = false, bool legacyChoiceResolution = false
         )
     {
         if (replay && record.ReplaySchema is not (2 or 3))
@@ -248,6 +253,8 @@ public static class Simulation
             // An unversioned record replays on the frozen legacy lists, like unversioned Dark Gifts below. Live matches
             // run as FT_WILD yet play the Standard pool, so the pool policy is set explicitly (the default).
             UnversionedRandomPoolReplay = frozenRandomPools || replay && record.ReplaySchema == 3 && record.RandomPoolPolicyVersion == null,
+            LegacyChoiceResolution = legacyChoiceResolution || replay && !record.ResolvedChooseOneBranches,
+            LegacyTransformedOptionTags = legacyTransformOptionTags || replay && !record.IndependentTransformOptionTags,
             PoolFormat = SabberStoneCore.Config.GenerationFormat.Standard,
             ReplayPools = pools,
             Player1Sideboards = Sideboards(first), Player2Sideboards = Sideboards(second),
@@ -266,6 +273,8 @@ public static class Simulation
             record.PoolManifestHash = game.OfflinePools.Hash;
             record.DarkGiftPolicyVersion = DarkGifts.PolicyVersion;
             record.RandomPoolPolicyVersion = frozenRandomPools ? null : SabberStoneCore.Model.RandomPools.MatchRandomPool.PolicyVersion;
+            record.ResolvedChooseOneBranches = !legacyChoiceResolution;
+            record.IndependentTransformOptionTags = !legacyTransformOptionTags;
         }
 #else
         if (!replay)
@@ -323,7 +332,7 @@ public static class Simulation
 #if SOURCE_ENGINE
         , OfflinePoolManifest pools = null
 #endif
-        , bool frozenRandomPools = false
+        , bool frozenRandomPools = false, bool legacyTransformOptionTags = false, bool legacyChoiceResolution = false
         )
     {
         if (record.Policy is not ("random" or "first")) throw new ArgumentException("policy must be random or first");
@@ -332,7 +341,7 @@ public static class Simulation
 #if SOURCE_ENGINE
             , pools
 #endif
-            , frozenRandomPools: frozenRandomPools);
+            , frozenRandomPools: frozenRandomPools, legacyTransformOptionTags: legacyTransformOptionTags, legacyChoiceResolution: legacyChoiceResolution);
         started?.Invoke(game);
         // The XOR salts (0x485353494D = "HSSIM" here, 0x434C4F4E45 = "CLONE" for fuzz clone points) derive separate PRNG streams from
         // the game seed, so the policy and the clone-point choice never consume the game's own randomness.
@@ -438,6 +447,6 @@ public static class Simulation
         record.Winner = game.Player1.PlayState == PlayState.WON ? 1 : game.Player2.PlayState == PlayState.WON ? 2 : 0;
         record.HistorySha = Canonical.Sha(Canonical.History(game));
         record.DecisionsSha = Canonical.Sha(Canonical.DecisionTrace(game));
-        record.StateSha = Canonical.Sha(Canonical.State(game));
+        record.StateSha = Canonical.Sha(Canonical.RecordedState(game));
     }
 }

@@ -54,7 +54,9 @@ internal static class LocalAchievementFeatTable
             new Subcategory("ranked", "Ranked", "RANKED",
                 R("welcome-to-legend", 25, "Reach Legend for the first time."),
                 R("among-the-hundred", 50, "Finish a ranked match at Legend 100 or better."),
-                R("there-can-be-only-one", 50, "Finish a ranked match at Legend 1."))),
+                R("there-can-be-only-one", 50, "Finish a ranked match at Legend 1.")),
+            new Subcategory("dungeon-run", "Dungeon Run", "GRYPHON",
+                DungeonRunAchievements.Feats().Select(feat => R(feat.Id, feat.Points, feat.Condition)).ToArray())),
         new Category("gameplay", "Gameplay", "gameplay",
             new Subcategory("signature", "Signature Feats", "GRYPHON",
                 R("calculated", 25, "Win with exactly 1 Health and 0 Armor."),
@@ -200,8 +202,11 @@ internal sealed class LocalAchievementFeats
     {
         ValidateTable();
         Validate(state);
-        var unlocks = state.Unlocks.ToDictionary(row => row.Id, StringComparer.Ordinal);
+        var unlocks = state.Unlocks.ToDictionary(row => row.Id, row => row.UnlockedUtc, StringComparer.Ordinal);
+        if (profile != null)
+            foreach (var row in profile.DungeonRunFeatUnlocks) unlocks.Add(row.Id, row.UnlockedUtc);
         var catalog = LocalAchievementCatalog.All.ToDictionary(row => row.Id, StringComparer.Ordinal);
+        var dungeon = profile?.Runs.FirstOrDefault(slot => slot.Definition == DungeonRunAchievements.Mode);
         var all = new List<LocalFeat>();
         var categories = new List<LocalFeatCategory>();
         int subIndex = 0, order = 0;
@@ -215,7 +220,7 @@ internal sealed class LocalAchievementFeats
                 foreach (var row in sub.Rows)
                 {
                     var definition = catalog[row.Id];
-                    bool earned = unlocks.TryGetValue(row.Id, out LocalAchievementUnlock unlock);
+                    bool earned = unlocks.TryGetValue(row.Id, out string unlockedUtc);
                     int quota = Quota(row.Id);
                     var feat = new LocalFeat {
                         Id = row.Id, Name = definition.Name, Summary = row.Summary, Condition = definition.Condition,
@@ -223,8 +228,8 @@ internal sealed class LocalAchievementFeats
                         RewardText = definition.Reward.GrantKindCount == 0 ? row.Points + " Feats points"
                             : LocalAchievementPresentation.SavedRewardText(LocalAchievementGrantReceipt.FromCatalog(row.Id)),
                         NativeId = AchievementIdBase + CatalogIndex(row.Id), SortOrder = order++, Earned = earned, Quota = quota,
-                        Progress = earned ? quota : Math.Max(0, Math.Min(quota, RawProgress(row.Id, state.Career))),
-                        UnlockedUnixSeconds = earned ? UnixSeconds(unlock.UnlockedUtc) : 0
+                        Progress = earned ? quota : Math.Max(0, Math.Min(quota, RawProgress(row.Id, state.Career, dungeon, unlocks))),
+                        UnlockedUnixSeconds = earned ? UnixSeconds(unlockedUtc) : 0
                     };
                     feats.Add(feat); all.Add(feat);
                 }
@@ -453,11 +458,15 @@ internal sealed class LocalAchievementFeats
             case "the-board-is-a-workplace-hazard": return 1000;
             case "world-tour": return 25;
             case "fifty-golden-masteries": return 50;
+            case DungeonRunAchievements.AllClasses: return DungeonRunAchievements.Classes.Length;
+            case DungeonRunAchievements.AllBosses: return DungeonRunAchievements.Bosses.Length;
+            case DungeonRunAchievements.ThreeClears: return 3;
             default: return 1;
         }
     }
 
-    private static int RawProgress(string id, LocalAchievementCareer career)
+    private static int RawProgress(string id, LocalAchievementCareer career, LocalRunSlot dungeon,
+        IReadOnlyDictionary<string, string> unlocks)
     {
         switch (id)
         {
@@ -469,6 +478,12 @@ internal sealed class LocalAchievementFeats
             case "well-read": return career.PlayedCollectibleBaseCardIds?.Count ?? 0;
             case "the-board-is-a-workplace-hazard": return (int)Math.Min(int.MaxValue, Math.Max(0, career.CreditedEnemyMinionDeaths));
             case "world-tour": return career.DefeatedNpcIds?.Count ?? 0;
+            case DungeonRunAchievements.AllClasses:
+                return DungeonRunAchievements.Classes.Count(name => DungeonRunAchievements.Clears(dungeon, name) > 0);
+            case DungeonRunAchievements.AllBosses:
+                return DungeonRunAchievements.Bosses.Count(boss => unlocks.ContainsKey(DungeonRunAchievements.BossFeat(boss.Id)));
+            case DungeonRunAchievements.ThreeClears:
+                return DungeonRunAchievements.Classes.Max(name => DungeonRunAchievements.Clears(dungeon, name));
             // made-to-measure is a per-match condition (ten crafted cards in the winning deck): a 0/1 bar, not an owned count.
             default: return 0;
         }
@@ -488,6 +503,8 @@ internal sealed class LocalAchievementFeats
 
     internal static string Eligibility(string id)
     {
+        if (DungeonRunAchievements.IsFeat(id))
+            return "Completed Dungeon Runs count. Debug scenarios do not count.";
         if (id == "the-complete-works")
             return "Collection completion uses durable owned cards. Tokens and temporarily loaned cards do not count.";
         if (id == "welcome-to-legend" || id == "among-the-hundred" || id == "there-can-be-only-one")

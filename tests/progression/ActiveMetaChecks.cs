@@ -114,6 +114,13 @@ internal static class ClassicWildChecks
             using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(root, file)));
             foreach (var deck in doc.RootElement.GetProperty(key).EnumerateArray())
             {
+                bool isClassic = deck.TryGetProperty("format", out var format) && format.GetString() == LocalProfile.ClassicFormat;
+                if (isClassic)
+                {
+                    var nonClassic = Ids(deck).Where(id => !LocalDecks.ClassicLedger.Value.ContainsKey(id)).Distinct(StringComparer.Ordinal).ToArray();
+                    Check(nonClassic.Length == 0, file + " " + deck.GetProperty("id").GetString() + " holds non-Classic cards: " + string.Join(",", nonClassic));
+                    continue;
+                }
                 var wild = LocalCardCatalog.NonStandardIds(Ids(deck));
                 Check(wild.Count == 0, file + " " + deck.GetProperty("id").GetString() + " holds Wild cards: " + string.Join(",", wild));
             }
@@ -163,7 +170,10 @@ internal static class ClassicWildChecks
         try
         {
             using var profile = new LocalProfile(path);
-            Check(profile.Collection.Keys.All(LocalCardCatalog.IsStandardId), "a new profile owns no Wild card");
+            Check(profile.Collection.Keys.All(id => LocalCardCatalog.IsStandardId(id) ||
+                (id.StartsWith("VAN_", StringComparison.Ordinal) && Cards.FromId(id).Rarity == Rarity.FREE &&
+                 Cards.IsFormatLegal(Cards.FromId(id), FormatType.FT_CLASSIC))),
+                "a new profile grants only Standard and free Classic cards");
             var commons = LocalCoreProgression.Unlocks.Where(unlock => Cards.FromId(unlock.Id).Rarity == Rarity.COMMON).ToArray();
             Check(commons.Length > 150 && commons.All(unlock => profile.Collection.TryGetValue(unlock.Id, out int count) && count == unlock.Copies),
                 "a new profile owns every Core common, class and neutral");

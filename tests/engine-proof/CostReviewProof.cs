@@ -184,11 +184,11 @@ internal static class CostReviewProof
         var card = (Playable)Entity.FromCard(p, Cards.FromId("CS2_168")); p.DeckZone.Add(card);
         Check(card.Cost == 1, "Liam selection warms deck scalar");
         Generic.ChangeEntityBlock(p, card, Cards.FromId("CS2_182"), false);
-        Check(card.Cost == 1, "HEAD Liam retained transform keeps cached deck cost");
+        Check(card.Cost == 4, "retained deck transform invalidates the old printing's cached cost");
         Effects.AddCost(1).ApplyAuraTo(card);
-        Check(card.Cost == 2, "warm retained transform manager");
+        Check(card.Cost == 5, "aura applies to the new printing's cost");
         Effects.ReduceCost(1).ApplyTo(card);
-        Check(card.Cost == 1, "permanent reduction records against existing manager");
+        Check(card.Cost == 4, "permanent reduction records against existing manager");
         Generic.ChangeEntityBlock(p, card, Cards.FromId("CS2_120"), false);
         Check(card.Cost == 2, "HEAD retained transform rebases recorded permanent enchantment then aura");
         var temporary = (Playable)Entity.FromCard(p, Cards.FromId("CS2_168")); p.DeckZone.Add(temporary);
@@ -197,7 +197,7 @@ internal static class CostReviewProof
         Generic.ChangeEntityBlock(p, temporary, Cards.FromId("CS2_182"), false);
         Check(temporary.Cost == 0, "temporary survives retained transform");
         CostRules.ExpireTurn(game, game.Turn);
-        Check(temporary.Cost == 1, "overlay does not create a legacy cost manager or rebase cached scalar");
+        Check(temporary.Cost == 4, "expiring the overlay reveals the new printing's cost");
     }
 
     private static void PortalCopy(bool history)

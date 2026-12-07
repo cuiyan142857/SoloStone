@@ -175,6 +175,20 @@ static partial class Program
         var rows=FixtureRows();
         Check(rows.Length>12 && rows.Any(r=>r.Contains("Generic")) && rows.Any(r=>r.Contains("+Inner")),"the fixture produced rows: "+rows.Length);
         var missing=ClientBindings.Missing(rows,ThisProcess);
+        var classicRows=ClientBindings.ReadRows(File.OpenRead(Path.Combine(AppContext.BaseDirectory,"plugin-source","classic-bindings.txt")));
+        var shippedRows=new HashSet<string>(ClientBindings.ReadRows(File.OpenRead(Path.Combine(AppContext.BaseDirectory,"plugin-source","client-bindings.txt"))),StringComparer.Ordinal);
+        Check(classicRows.All(line => {
+            var fields=line.Split(new[]{'\t'},2);
+            return fields.Length==2 && new[]{"mode","decoration","recipes"}.Contains(fields[0]) && shippedRows.Contains(fields[1]);
+        }),"each optional binding names a shipped target and a recognized Classic feature");
+        const string classicPicker="M\tAssembly-CSharp\tDeckPickerTrayDisplay\tOnFormatTypePickerPopupEvent\t(System.String)";
+        const string sharedPicker="M\tAssembly-CSharp\tOptions\tGetFormatType\t()";
+        var disabled=new List<string>();
+        var absent=new ClientBindings.Client { Type=(assembly,name)=>null, Assembly=name=>false, Iterator=method=>false };
+        var blockers=ClientBindings.CheckFeatures(new[]{classicPicker},absent,classicRows,(feature,reason)=>disabled.Add(feature));
+        Check(blockers.Count==0 && disabled.SequenceEqual(new[]{"mode"}),"missing Classic picker disables only Classic");
+        blockers=ClientBindings.CheckFeatures(new[]{classicPicker,sharedPicker},absent,classicRows,(feature,reason)=>{});
+        Check(blockers.Count==1 && blockers[0].Contains("Options.GetFormatType"),"a missing shared format binding still refuses startup");
         Check(missing.Count==0,"metadata and reflection spell signatures alike: "+string.Join("; ",missing));
         string own=typeof(BindingFixture<>).Assembly.GetName().Name;
         foreach(var planted in new[]{
@@ -185,6 +199,19 @@ static partial class Program
             Check(found.Count==1 && found[0].StartsWith(planted.Item2,StringComparison.Ordinal),"a planted missing target fails V1: "+planted.Item1+" -> "+string.Join("; ",found));
         }
         Check(ClientBindings.Missing(new[]{"E\t*\tBindingFixture`1\tIterate\t*","M\t*\tBindingFixtureChild\tPlain\t*","F\t*\tBindingFixtureChild\tValue\t*","M\t*\tBindingFixture`1\tOverload\t*"},ThisProcess).Count==0,"an iterator, inherited members and any-overload rows pass");
+        string plain="M\t"+own+"\tBindingFixture`1\tPlain\tSystem.Void()";
+        string missingOverload="M\t"+own+"\tBindingFixture`1\tPlain\tSystem.Void(System.Int32)";
+        string missingName="M\t"+own+"\tBindingFixture`1\tGone\tSystem.Void()";
+        var pairedCases=new[]{
+            (plain+" | "+missingOverload,true), (missingOverload+" | "+plain,true),
+            (missingOverload+" | "+missingName,false), (plain+" | malformed",false),
+            (plain+" | "+plain.Replace("System.Void()","*"),false)
+        };
+        var fixtureMetadata=new BindingScan.Client(new[]{Path.GetDirectoryName(typeof(BindingFixture<>).Assembly.Location)});
+        foreach(var (row, valid) in pairedCases) {
+            Check((ClientBindings.Missing(new[]{row},ThisProcess).Count==0)==valid,"runtime checks complete signatures in either alternative: "+row);
+            Check((fixtureMetadata.Problem(row)==null)==valid,"metadata checks complete signatures in either alternative: "+row);
+        }
         var throwing=new ClientBindings.Client { Assembly=_=>throw new InvalidOperationException("boom"), Type=(a,n)=>throw new TypeLoadException("boom"), Iterator=_=>false };
         Check(ClientBindings.Missing(new[]{"A\tx\t\t\t","T\t*\ty\t\t"},throwing).Count==2,"a lookup that throws counts as missing");
         RejectsBecause(()=>ClientBindings.ReadRows(null),"missing","no manifest refuses");
@@ -198,8 +225,8 @@ static partial class Program
         // The real registrations against the rows. Compiler-made iterator classes count as their method.
         var iterator=typeof(BindingFixture<>).GetNestedTypes(BindingFlags.NonPublic).Single(t=>t.Name.StartsWith("<Iterate>",StringComparison.Ordinal));
         var none=new MethodBase[0];
-        var covered=ClientBindings.Uncovered(new MethodBase[]{typeof(BindingFixture<>).GetMethod("Plain"),iterator.GetMethod("MoveNext",BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.Public),typeof(string).GetMethod("Trim",Type.EmptyTypes),typeof(Console).GetMethod("SetOut")},
-            new[]{"M\t*\tBindingFixture`1\tPlain\t*","E\t*\tBindingFixture`1\tIterate\t*"},none);
+        var covered=ClientBindings.Uncovered(new MethodBase[]{typeof(BindingFixture<>).GetMethod("Plain"),typeof(BindingFixture<>).GetProperty("Property").GetGetMethod(true),iterator.GetMethod("MoveNext",BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.Public),typeof(string).GetMethod("Trim",Type.EmptyTypes),typeof(Console).GetMethod("SetOut")},
+            new[]{"M\t*\tBindingFixture`1\tPlain\t*","P\t*\tBindingFixture`1\tProperty\t*","E\t*\tBindingFixture`1\tIterate\t*"},none);
         Check(covered.Count==0,"named patches are covered, and the runtime's own patched methods are not the client's: "+string.Join(";",covered));
         Check(ClientBindings.Uncovered(new MethodBase[]{typeof(BindingFixture<>).GetMethod("Plain")},new[]{"M\t*\tBindingFixture`1\tOther\t*"},none).Single()=="BindingFixture`1.Plain","a patch no row names is reported");
         var observed=typeof(BindingFixture<>).GetMethod("Plain");
@@ -316,7 +343,7 @@ static partial class Program
         string bridge=PluginSource("ClientBridge.cs");
         string initialize=bridge.Substring(bridge.IndexOf("public static void Initialize(",StringComparison.Ordinal));
         initialize=initialize.Substring(0,initialize.IndexOf("internal static void OpenSaves()",StringComparison.Ordinal));
-        Check(!initialize.Contains("BindStartupPath") && Regex.IsMatch(initialize,@"#if STANDARD_PROOF\s+OpenSaves\(\);"),"ClientBridge.Initialize binds nothing, except a candidate's fixed snapshot");
+        Check(!initialize.Contains("BindStartupPath") && Regex.Matches(initialize,@"\bOpenSaves\(").Count==1 && Regex.IsMatch(initialize,@"#if STANDARD_PROOF\s+InstallNpcWorld\(\);\s+OpenSaves\(\);"),"ClientBridge.Initialize binds nothing, except a candidate's fixed snapshot");
         string results=PluginSource("NativeResultsUI.cs");
         Check(Regex.IsMatch(results,@"BlockNetCacheRequest\(method\.Name\)\)\s+harmony\.Patch\(method, prefix: new HarmonyMethod\(typeof\(NativeResultsUI\), nameof\(BeforeCacheRequest\)\) \{ priority = Priority\.First \}\);\s+//[^\n]*\n\s+else ClientChecks\.NoteSelfAdapting\(method\);"),"only the observing patches are optional: a blocked NetCache request stays required");
         foreach(string blocked in new[]{"RegisterScreenEndOfGame","RequestNetCacheObject","NetCacheReload_Internal"}) Check(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"plugin-source","client-bindings.txt")).Contains("M\tAssembly-CSharp\tNetCache\t"+blocked+"\t"),"a blocked NetCache request is a V1 row: "+blocked);

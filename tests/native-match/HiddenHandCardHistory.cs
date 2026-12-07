@@ -35,7 +35,9 @@ internal static partial class Program
             this.played = played;
             this.predicted = predicted;
             oldHero = owner.Game.IdEntityDic[played].Card.Type == CardType.HERO ? owner.Hero.Id : 0;
-            foreach (var card in owner.HeroPowers.Cast<IPlayable>().Append(owner.Hero))
+            var boardCards = owner.HeroPowers.Cast<IPlayable>().Append(owner.Hero);
+            if (owner.Hero.Weapon is Weapon weapon) boardCards = boardCards.Append(weapon);
+            foreach (var card in boardCards)
             {
                 EntityZone[card.Id] = CardZone[card.Id] = (int)EngineZone.PLAY;
                 Controller[card.Id] = owner.PlayerId;
@@ -139,7 +141,8 @@ internal static partial class Program
 
     private static void DragPlay(string label, string cardId, int hand, int index,
         Action<NativeMatch, SabberStoneCore.Model.Entities.Controller> setup, bool expectCreation,
-        Action<SabberStoneCore.Model.Entities.Controller> verify = null, Action<List<PowerHistoryData>> rows = null)
+        Action<SabberStoneCore.Model.Entities.Controller> verify = null, Action<List<PowerHistoryData>> rows = null,
+        bool checkAdmission = false)
     {
         var (match, capture) = AnimationMatch();
         var game = match.Game; var owner = game.CurrentPlayer;
@@ -174,6 +177,11 @@ internal static partial class Program
         Check(drag.IgnoredLists > 0, label + ": the model paired the drop prediction with the PLAY list (else it tests nothing)");
         string problem = drag.Compare(owner);
         if (problem != null) hiddenHandFailures.Add(label + ": " + problem);
+        if (checkAdmission)
+        {
+            var faults = NativeAdmission.ValidatePackets(capture.HistorySnapshots().Select(p => (IReadOnlyList<PowerHistoryData>)p.List));
+            Check(faults.Count == 0, label + " native admission R1-R7: " + string.Join("; ", faults));
+        }
         capture.SerializeAll();
     }
 
@@ -218,7 +226,9 @@ internal static partial class Program
             DragPlay($"Paleomancy keeps all, hand {hand}", "TLC_434", hand, 0, (match, owner) => CorpseRules.Gain(owner, 5), expectCreation: false);
             cases++;
         }
-        // A weapon replacing a weapon: the old one leaves in the PLAY list itself, as it does live today (#83); not wrapped.
+        // A weapon replacing a weapon: the old one leaves in a processed child list (#378).
+        // The new weapon must also clear ZONE_POSITION=0 right after ZONE=PLAY, before the old weapon leaves or any nested
+        // block starts, so ZoneMgr matches the client's local prediction (predictedPosition=0) without replaying the equip.
         DragPlay("Axe over Twig", "CS2_106", 2, 1, (match, owner) =>
         {
             owner.BaseMana = 10; owner.UsedMana = 0;
@@ -228,13 +238,55 @@ internal static partial class Program
         }, expectCreation: false, verify: owner => { }, rows: rows =>
         {
             int play = rows.FindIndex(r => r.HasPowerStart && (int)r.PowerStart.Type == (int)BlockType.PLAY);
+            int source = rows[play].PowerStart.Source;
+            int enter = rows.FindIndex(play + 1, r => r.HasTagChange && r.TagChange.Entity == source && r.TagChange.Tag == (int)GameTag.ZONE && r.TagChange.Value == (int)EngineZone.PLAY);
+            int clear = rows.FindIndex(play + 1, r => r.HasTagChange && r.TagChange.Entity == source && r.TagChange.Tag == (int)GameTag.ZONE_POSITION && r.TagChange.Value == 0);
             int old = rows.FindIndex(r => r.HasTagChange && r.TagChange.Tag == (int)GameTag.ZONE && r.TagChange.Value == (int)EngineZone.GRAVEYARD);
-            Check(play >= 0 && old > play, "the replaced weapon leaves the board");
+            Check(play >= 0 && enter > play && clear == enter + 1 && old > clear,
+                $"Axe over Twig clears ZONE_POSITION=0 right after ZONE=PLAY before Twig leaves (enter={enter}, clear={clear}, old={old})");
             int depth = 0;
             for (int at = play; at < old; at++) { if (rows[at].HasPowerStart) depth++; if (rows[at].HasPowerEnd) depth--; }
-            Check(depth == 1, "the replaced weapon leaves inside the PLAY block's own list, as it does today (depth " + depth + ")");
+            Check(depth == 2, "the replaced weapon leaves inside a processed child list (depth " + depth + ")");
         });
         cases++;
+        // Purifier's Maul (LOOT_286t4, Battlecry weapon): ZONE=PLAY must occur once and clear ZONE_POSITION=0 immediately
+        // before the Battlecry POWER block so ZoneMgr matches the local drop prediction and never plays the equip twice.
+        foreach (bool replacing in new[] { false, true })
+        {
+            DragPlay(replacing ? "Purifier's Maul replacing weapon" : "Purifier's Maul Battlecry", "LOOT_286t4", 4, 2, (match, owner) =>
+            {
+                owner.BaseMana = 10; owner.UsedMana = 0;
+                EngineEntity.FromCard(owner, Cards.FromId("CS2_101t"), zone: owner.BoardZone);
+                EngineEntity.FromCard(owner, Cards.FromId("CS2_101t"), zone: owner.BoardZone);
+                if (replacing)
+                {
+                    var old = (Weapon)EngineEntity.FromCard(owner, Cards.FromId("CS2_106"));
+                    owner.Hero.AddWeapon(old);
+                }
+                FlushFieldHistory(match);
+            }, expectCreation: false, verify: owner =>
+            {
+                Check(owner.Hero.Weapon?.Card.Id == "LOOT_286t4" && owner.Hero.Weapon[GameTag.ZONE_POSITION] == 0,
+                    "Purifier's Maul is equipped at position 0");
+                Check(owner.BoardZone.Count == 2 && owner.BoardZone.All(m => ((Minion)m).HasDivineShield),
+                    "Purifier's Maul Battlecry gives friendly minions Divine Shield");
+            }, rows: rows =>
+            {
+                int play = rows.FindIndex(r => r.HasPowerStart && (int)r.PowerStart.Type == (int)BlockType.PLAY);
+                int source = rows[play].PowerStart.Source;
+                var enters = Enumerable.Range(play + 1, rows.Count - play - 1)
+                    .Where(i => rows[i].HasTagChange && rows[i].TagChange.Entity == source && rows[i].TagChange.Tag == (int)GameTag.ZONE && rows[i].TagChange.Value == (int)EngineZone.PLAY).ToArray();
+                var clears = Enumerable.Range(play + 1, rows.Count - play - 1)
+                    .Where(i => rows[i].HasTagChange && rows[i].TagChange.Entity == source && rows[i].TagChange.Tag == (int)GameTag.ZONE_POSITION).ToArray();
+                int power = rows.FindIndex(play + 1, r => r.HasPowerStart && (int)r.PowerStart.Type == (int)BlockType.POWER && r.PowerStart.Source == source);
+                Check(enters.Length == 1 && clears.Length == 1 && clears[0] == enters[0] + 1
+                    && rows[clears[0]].TagChange.Value == 0 && power > clears[0],
+                    $"Purifier's Maul emits one ZONE=PLAY paired with ZONE_POSITION=0 before POWER (enters=[{string.Join(",", enters)}], clears=[{string.Join(",", clears)}], power={power})");
+                int shieldChanges = rows.Skip(power + 1).Count(r => r.HasTagChange && r.TagChange.Tag == (int)GameTag.DIVINE_SHIELD && r.TagChange.Value == 1);
+                Check(shieldChanges == 2, $"Purifier's Maul POWER block delivers Divine Shield to both minions (got {shieldChanges})");
+            }, checkAdmission: true);
+            cases++;
+        }
         // Controls that already worked: cards created or discovered by their own nested Battlecry, and a plain minion and spell.
         foreach (string id in new[] { "KAR_009", "TRL_348", "ICC_069", "LOE_003", "CS2_182", "CS2_029" })
         foreach (int hand in new[] { 2, 8 })

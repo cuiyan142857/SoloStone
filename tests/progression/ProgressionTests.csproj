@@ -11,10 +11,13 @@
     <Compile Include="../../plugin/DeckInferenceSettings.cs" />
     <Compile Include="../../plugin/PlainCardsSettings.cs" />
     <Compile Include="../../plugin/OpponentPetsSettings.cs" />
+    <Compile Include="../../plugin/TouchUiMode.cs" />
+    <Compile Include="../../plugin/TouchUiSettings.cs" />
     <Compile Include="../shared/BepInExStandIns.cs" Link="BepInExStandIns.cs" />
     <Compile Include="../shared/CosmeticsFixture.cs" Link="CosmeticsFixture.cs" /><Compile Include="../shared/StandardDeckFixture.cs" Link="StandardDeckFixture.cs" />
     <Compile Include="../shared/StandardBatchData.cs" Link="StandardBatchData.cs" />
     <Compile Include="../../plugin/LocalProfile.cs" />
+    <Compile Include="../../plugin/DeckStats.cs" Link="DeckStats.cs" />
     <Compile Include="../../plugin/LocalDeckRecord.cs" />
     <Compile Include="../../plugin/LocalAchievements.cs" Link="LocalAchievements.cs" />
     <Compile Include="../../plugin/LocalProfileAchievements.cs" Link="LocalProfileAchievements.cs" />
@@ -22,6 +25,7 @@
     <Compile Include="../../plugin/ProfileCatalog.cs" />
     <Compile Include="../../plugin/NativeStrings.cs" Link="NativeStrings.cs" />
     <Compile Include="../../plugin/OfflineGuard.cs" />
+    <Compile Include="../../plugin/ClientBindingRows.cs" Link="ClientBindingRows.cs" />
     <Compile Include="../../plugin/ClientBindings.cs" />
     <Compile Include="../../plugin/SelectedProfile.cs" />
     <Compile Include="../../plugin/LocalClassRewards.cs" />
@@ -36,6 +40,16 @@
     <Compile Include="../../plugin/NativeUIProjection.cs" />
     <Compile Include="../../plugin/LocalCollectionUI.cs" Link="LocalCollectionUI.cs" />
     <ProjectReference Include="../../engine/SabberStoneCore/SabberStoneCore.csproj" />
+  </ItemGroup>
+
+  <!-- Run modes on the save (RunProfileChecks): the run core, the profile's run operations and the runs suite's fixture. -->
+  <ItemGroup>
+    <Compile Include="../../plugin/Runs/*.cs" LinkBase="Runs" />
+    <Compile Include="../../plugin/LocalProfileRuns.cs" Link="LocalProfileRuns.cs" />
+    <Compile Include="../../plugin/Npc/EncounterSpec.cs" Link="EncounterSpec.cs" />
+    <Compile Include="../../plugin/Npc/World/NpcWorldJson.cs" Link="NpcWorldJson.cs" />
+    <None Include="../runs/fixtures/complete-run.json" Link="runs/complete-run.json" CopyToOutputDirectory="PreserveNewest" />
+    <EmbeddedResource Include="../../data/runs/rewards-v1.json" LogicalName="SoloStone.RunRewards.rewards-v1.json" />
   </ItemGroup>
 
   <ItemGroup>

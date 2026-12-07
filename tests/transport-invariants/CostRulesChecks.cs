@@ -315,7 +315,7 @@ internal static class CostRulesChecks
 
     private static Card Definition(string id)
     {
-        using var file = File.OpenRead("data/carddb/37.0.0.254477/cards.json.gz");
+        using var file = File.OpenRead(ClientTestInputs.CardDatabase);
         using var gzip = new System.IO.Compression.GZipStream(file, System.IO.Compression.CompressionMode.Decompress);
         using var json = System.Text.Json.JsonDocument.Parse(gzip);
         var row = json.RootElement.GetProperty("cards").EnumerateArray().Single(c => c.GetProperty("cardId").GetString() == id);

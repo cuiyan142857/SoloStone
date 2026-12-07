@@ -152,7 +152,16 @@ static partial class Program
         var a=NewFixture(temp); Check(Update(a,"2.0.0").Outcome==UpdateOutcome.Swapped,"swap"); string kept=a.Code;
         Check(!a.Engine().ReportHealth(Health.Classify(false,false,49),"x").Restored && a.Code==kept && a.Engine().Held()==null,"a full disk at first start restores nothing");
         string probe=PluginSource("OfflineProbe.cs");
-        Check(probe.Contains("InstallerRuntime.Prepare(() => OfflineGuard.ResolveHeldLaunch(") && probe.Contains("InstallerRuntime.Prepare(launch.ResolveSaves)") && probe.Contains("InstallerRuntime.Prepare(() => OfflineGuard.SeedProfileIfMissing(") && Regex.IsMatch(probe,@"InstallerRuntime\.Prepare\(\(\) => File\.WriteAllText\(Path\.Combine\(Reports, ""plugin-loaded\.txt"""),"resolve, seed and marker are setup steps, behind the symbol");
+        Check(probe.Contains("InstallerRuntime.Prepare(() => OfflineGuard.ResolveHeldLaunch(") && probe.Contains("InstallerRuntime.Prepare(launch.ResolveSaves)") && probe.Contains("InstallerRuntime.Prepare(() => OfflineGuard.SeedProfileIfMissing(") && Regex.IsMatch(probe,@"ProfileStartupStatus\.WriteLaunchMarker\(Path\.Combine\(Reports, ""plugin-loaded\.txt"""),"resolve, seed and marker are setup steps, behind the symbol");
+        // #197 (#review): the marker the launcher's wait loop reads appears whole or not at all: a unique side
+        // file created exclusively (never a predictable ".tmp" that could be stale or a symlink) lands first,
+        // then the swap. The write lives in the Unity-free ProfileStartupStatus and is covered by its own tests
+        // in native-bindings-logic; this pin keeps the shape in front of CI too.
+        string marker=File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"plugin-all","ProfileStartupStatus.cs"));
+        Check(Regex.IsMatch(marker,@"internal static void WriteLaunchMarker\(string path, string text\)") && Regex.IsMatch(marker,@"FileMode\.CreateNew")
+            && Regex.IsMatch(marker,@"string temporary = path \+ ""\."" \+ Guid\.NewGuid\(\)\.ToString\(""N""\) \+ ""\.tmp""")
+            && Regex.IsMatch(marker,@"if \(File\.Exists\(path\)\) File\.Replace\(temporary, path, null\)") && Regex.IsMatch(marker,@"else File\.Move\(temporary, path\)"),
+            "the launch marker is written atomically through an exclusively created unique side file");
 #endif
         // Item 8.
         string program=Source("Program.cs");

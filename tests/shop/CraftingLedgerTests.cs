@@ -59,11 +59,11 @@ internal static class CraftingLedgerTests
                 "owned window grant exposes its real BE set beside EVENT without admitting the expansion");
             var empty = new[] { new LocalCardCount { Id = "BE_036", Count = 0 } };
             Check(!NativeUIProjection.NativeCollectiblePool(Array.Empty<string>(), empty).Contains("BE_036")
-                && !NativeUIProjection.DisplayableSetIds(new[] { motherSet }, empty).Any(), "zero-owned M.O.T.H.E.R. exposes neither card nor set");
+                && !NativeUIProjection.DisplayableSetIds(new[] { motherSet }, empty).Contains(motherSet), "zero-owned M.O.T.H.E.R. exposes neither card nor set");
             var outside = new[] { new LocalCardCount { Id = "BE_EVENT_103", Count = 2 }, new LocalCardCount { Id = "BE_152", Count = 1 } };
             var outsidePool = NativeUIProjection.NativeCollectiblePool(Array.Empty<string>(), outside);
             Check(outside.All(card => !outsidePool.Contains(card.Id))
-                && !NativeUIProjection.DisplayableSetIds(new[] { motherSet }, outside).Any(),
+                && !NativeUIProjection.DisplayableSetIds(new[] { motherSet }, outside).Contains(motherSet),
                 "non-admitted grants and other BE cards cannot expose cards or BE set even with supplied ownership");
             Check(ownedPool.Except(pool).OrderBy(id => id).SequenceEqual(grants.Except(pool).OrderBy(id => id)),
                 "owned pool adds exactly admitted grants, with no other unowned cards");

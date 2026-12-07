@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using SabberStoneCore.EffectSystem;
 using SabberStoneCore.Enums;
+using SabberStoneCore.Kettle;
 using SabberStoneCore.Model;
 using SabberStoneCore.Model.Entities;
 using SabberStoneCore.Tasks;
@@ -34,6 +35,14 @@ namespace SabberStoneCore.Actions
             {
                 slots[i] = ctx.PickRandomCard(BeastPool(), PoolCostBinding.StackNumber, recipeDbfId);
                 if (slots[i] == null) return false;
+            }
+            if (controller.Game.History)
+            {
+                var previous = Roster(controller);
+                for (int i = 0; i < slots.Length; i++)
+                    controller.Game.PowerHistory.Add(new PowerHistoryCardUpgrade {
+                        Player = controller.PlayerId, PreviousDbfId = Cards.FromId(previous[i]).AssetId, CardId = slots[i].Id
+                    });
             }
             for (int i = 0; i < slots.Length; i++) controller[(GameTag)(FirstSlot + i)] = slots[i].AssetId;
             controller[Cost] = cost;

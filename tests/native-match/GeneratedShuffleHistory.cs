@@ -835,7 +835,7 @@ internal static partial class Program
 
     private static void OwnDeckSpawnSpellHistory()
     {
-        var census = File.ReadAllLines("data/fx/empty-playeffect-37.0.0.254477.tsv").Skip(1).Select(l => l.Split('\t'))
+        var census = File.ReadAllLines(ClientTestInputs.EffectCensus).Skip(1).Select(l => l.Split('\t'))
             .ToDictionary(c => c[0], c => (Status: c[2], Path: c[3]));
         int spawn = 0, generic = 0, other = 0;
         foreach (string id in directGeneratedShuffleRecipes)

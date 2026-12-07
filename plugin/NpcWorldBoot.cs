@@ -1,5 +1,7 @@
 using System;
 using System.IO;
+using System.Linq;
+using System.Collections.Generic;
 using System.Reflection;
 
 // Plugin-only (not linked into tests/harness). Loads data/npc/*.json from embedded resources with the strict
@@ -48,7 +50,41 @@ internal static class NpcWorldBoot
         ArenaDeckCatalog arena = null;
         try { NpcWorldJson.Parser = EmbeddedJson.Parse; arena = ArenaDeckCatalog.Parse(Read(ArenaDeckCatalog.ResourceName)); }
         catch (Exception failure) { limited?.Invoke("npc-world arena catalog unavailable: " + failure.Message); }
-        return NpcWorldRuntime.TryInstallClient(() => NpcWorld.Generate(LoadCatalogs(casual, arena)), PendingNpcForDeck, log, casual, arena);
+        bool installed = NpcWorldRuntime.TryInstallClient(() => NpcWorld.Generate(LoadCatalogs(casual, arena)), PendingNpcForDeck, log, casual, arena);
+        if (installed && ClassicCompatibility.Enabled && LocalDecks.ClassicStarters.Count != 0)
+        {
+            try { InstallClassic(limited); }
+            catch (Exception failure) when (!(failure is OutOfMemoryException)) {
+                limited?.Invoke("npc-world Classic catalog unavailable: " + failure.Message);
+            }
+        }
+        return installed;
+    }
+
+    private static void InstallClassic(Action<string> log)
+    {
+        var library = NpcDeckLibrary.Parse(Read("SoloStone.Npc.classic-decks-v1.json"));
+        try { NpcWorldRuntime.InstallClassic(WithClassicRecipes(library)); return; }
+        catch (Exception failure) when (!(failure is OutOfMemoryException)) {
+            log?.Invoke("npc-world Classic recipe adaptation unavailable: " + failure.Message);
+        }
+        NpcWorldRuntime.InstallClassic(library);
+    }
+
+    private static NpcDeckLibrary WithClassicRecipes(NpcDeckLibrary library)
+    {
+        var adapted = library.Decks.Where(d => d.Id == "npc-classic-beast-tracker" || d.Id == "npc-classic-apprentice-burn"
+            || d.Id == "npc-classic-recruit-captain").Select(budget => {
+                var templates = NativeClassicRecipes.ForClass((TAG_CLASS)LocalDecks.HeroClass(budget.Hero));
+                // Pick the closest native theme to the budget list; stable template IDs break ties in every language.
+                var ids = new HashSet<string>(budget.Cards.Select(c => c.Id));
+                var template = templates.OrderByDescending(t => t.m_cardIds.Where(p => ids.Contains(p.Key)).Sum(p => p.Value))
+                    .ThenBy(t => t.m_deckTemplateId).FirstOrDefault();
+                if (template == null) return null;
+                return NpcDeckLibrary.BudgetRecipe(budget, template.m_cardIds.OrderBy(p => p.Key, StringComparer.Ordinal)
+                    .SelectMany(p => Enumerable.Repeat(p.Key, p.Value)));
+            });
+        return new NpcDeckLibrary(library.Schema, library.LibraryVersion, library.ActiveMeta, library.Decks.Concat(adapted.Where(d => d != null)));
     }
 
     // The saved, unsettled match's NPC when it plays this deck (pins and names the deck while NpcWorldRuntime.Active is

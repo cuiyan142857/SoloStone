@@ -249,7 +249,10 @@ public static class CasualRules
 {
     public const string Mode = "Casual";
     public const double K = 32, MinRating = 600, MaxRating = 2400;
-    public static bool IsCasual(string mode) => mode == Mode;
+    public const string ClassicRanked = "classic";
+    public const string ClassicMode = "classic-casual";
+    public static bool IsStandardCasual(string mode) => mode == Mode || mode == "casual";
+    public static bool IsCasual(string mode) => IsStandardCasual(mode) || mode == ClassicMode;
     public static bool ValidRating(double rating) => !double.IsNaN(rating) && rating >= MinRating && rating <= MaxRating;
     public static double Seed(double rankedRating) => Clamp(Math.Round(rankedRating, 3));
     public static double Apply(double before, string result, double opponentRating)

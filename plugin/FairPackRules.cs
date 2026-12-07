@@ -27,6 +27,9 @@ public sealed class FairPackDraw
 public static class FairPackRules
 {
     public const int RuleVersion = 2;
+    public const string Classic = "CLASSIC";
+    // Use the installed alternate Classic pack art for the legacy inventory stack.
+    internal const int LegacyBoosterId = 23;
     public const string Standard = "STANDARD";
     public const string Legacy = "LEGACY";
     // Pack rolls are deterministic and a pending pack is re-generated from its seed and sequence when a profile is validated,
@@ -50,9 +53,11 @@ public static class FairPackRules
 #endif
     });
     public static string MetaHash => Catalogue.Value.MetaHash;
-    public static IReadOnlyList<string> PackTypes => Catalogue.Value.PackTypes;
+    public static IReadOnlyList<string> PackTypes => ClassicCompatibility.Enabled ? Catalogue.Value.PackTypes : Catalogue.Value.PackTypes.Where(t => t != Classic).ToArray();
+    internal static IEnumerable<string> StoredPackTypes => Catalogue.Value.PackTypes.Union(new[] { Classic });
+    internal static bool KnownStoredType(string type) => type == Classic || IsKnown(type);
     public static string NewestSet => Catalogue.Value.NewestSet;
-    public static bool IsKnown(string packType) => Catalogue.Value.IsKnown(packType);
+    public static bool IsKnown(string packType) => (packType != Classic || ClassicCompatibility.Enabled) && Catalogue.Value.IsKnown(packType);
 
     // Pinned Assembly-CSharp.dll BoosterDbId enum, carried by the generated policy catalogue.
     public static int NativeBoosterId(string packType) => Catalogue.Value.NativeBoosterId(packType);
@@ -159,11 +164,11 @@ public static class FairPackRules
             Dictionary<string, object> boosters)
         { PackTypes = types; NewestSet = newestSet; MetaHash = metaHash; this.pools = pools; this.boosters = boosters; }
 
-        internal bool IsKnown(string type) => type != null && (type == Legacy || pools.ContainsKey(type));
+        internal bool IsKnown(string type) => type != null && (type == Legacy || PackTypes.Contains(type));
         internal int NativeBoosterId(string type)
         {
             if (!IsKnown(type)) throw new ArgumentOutOfRangeException(nameof(type), "Unknown pack type.");
-            return type == Legacy ? 1 : Convert.ToInt32(boosters[type]);
+            return type == Legacy ? LegacyBoosterId : Convert.ToInt32(boosters[type]);
         }
         internal IReadOnlyList<EngineCard> Eligible(string type, int version) => GetPool(type, version).Cards;
         internal Pool GetPool(string type, int version)
@@ -260,6 +265,17 @@ public static class FairPackRules
         pools.Add(Standard, new Pool(pools.Values.SelectMany(p => p.Cards)));
         // Canonical UTF-8: id LF, comma-separated policy-ordered expansion sets LF, newestSet LF.
         string canonicalMeta = metaId + "\n" + string.Join(",", types.Skip(1)) + "\n" + newestSet + "\n";
+        #if ENGINE_SOURCE
+        var installed = Cards.All.Where(c => Cards.IsFormatLegal(c, SabberStoneCore.Enums.FormatType.FT_CLASSIC)).ToArray();
+        var ledger = installed.Length == 0 ? SabberStoneCore.Loader.InstalledClassicDefinitions.CollectionLedger() : installed;
+        var classic = ledger.Where(c => c.Rarity != Rarity.FREE &&
+            c.Id != "VAN_NEW1_016" && c.Id != "VAN_EX1_062" && c.Id != "VAN_EX1_112" && c.Id != "VAN_PRO_001").ToArray();
+        pools.Add(Classic, new Pool(classic));
+        if (installed.Length != 0) {
+            boosters[Classic] = 1;
+            types = Array.AsReadOnly(types.Concat(new[] { Classic }).ToArray());
+        }
+#endif
         return new PackCatalogue(types, newestSet, Hash(Encoding.UTF8.GetBytes(canonicalMeta)), pools, boosters);
     }
 

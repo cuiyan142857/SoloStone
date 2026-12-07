@@ -29,8 +29,11 @@ internal static class NativeShopDecks
             rows.Add(new Row { Table = table, Id = rowId, Values = values });
         };
         int hero = cardId(recipe.Hero), heroClass = (int)LocalDecks.HeroClass(recipe.Hero);
-        string description = product.Kind == "Recipe" ? "Recipe only — cards not included; build it in the deck builder"
-            : "Recipe plus missing cards, Core included; saved as a ready-to-play deck";
+        string description = recipe.IsClassic
+            ? (product.Kind == "Recipe" ? "Recipe only — cards not included; build this Classic deck in Collection"
+                : "Recipe plus missing Classic cards; saved as a ready-to-play Classic deck")
+            : (product.Kind == "Recipe" ? "Recipe only — cards not included; build it in the deck builder"
+                : "Recipe plus missing cards, Core included; saved as a ready-to-play deck");
         // ALT_DESCRIPTION names what is sold and the deck's label. The native page's header line is the selected
         // variant name, not this field, so Details leads with the deck name and label.
         add("Deck", id, new Dictionary<string, object> {
@@ -54,7 +57,7 @@ internal static class NativeShopDecks
         add("DeckTemplate", id, new Dictionary<string, object> {
             ["CLASS_ID"] = heroClass, ["HERO_CARD_ID"] = hero, ["DECK_ID"] = id,
             ["SORT_ORDER"] = product.NativeId, ["DISPLAY_CARD_ID"] = hero, ["DISPLAY_TEXTURE"] = "",
-            ["FORMAT_TYPE"] = 2, ["SOURCE_TYPE"] = 0, ["IS_FREE_REWARD"] = false, ["IS_STARTER_DECK"] = false });
+            ["FORMAT_TYPE"] = recipe.IsClassic ? 3 : 2, ["SOURCE_TYPE"] = 0, ["IS_FREE_REWARD"] = false, ["IS_STARTER_DECK"] = false });
         add("SellableDeck", id, new Dictionary<string, object> { ["DECK_TEMPLATE_ID"] = id, ["GOLDEN_NAME"] = DisplayName(product, recipe) });
         return rows;
     }
@@ -116,7 +119,7 @@ internal static class NativeShopDecks
         string text = label + "You own " + owned + " of " + missing.Needed + " cards. Missing: " + missing.Total
             + " (" + string.Join(", ", groups) + ") — " + price + " gold." + preview;
         var names = missing.Cards.OrderByDescending(card => RarityOrder(card.Rarity)).ThenBy(card => card.Id, StringComparer.Ordinal)
-            .Select(card => SabberStoneCore.Model.Cards.FromId(card.Id).Name + (card.Missing > 1 ? " x" + card.Missing : "")).ToArray();
+            .Select(card => CardName(card.Id) + (card.Missing > 1 ? " x" + card.Missing : "")).ToArray();
         string line = "";
         int shown = 0;
         for (; shown < names.Length; shown++)
@@ -133,6 +136,22 @@ internal static class NativeShopDecks
         : brief ? " Deck kit applied. Full price: " + Gold(price) + "."
         : " Deck kit applied (up to " + Gold(kitGoldCap) + " gold). Full price: " + Gold(price) + " gold.";
     private static string Gold(int value) => value.ToString("N0", System.Globalization.CultureInfo.InvariantCulture);
+    private static string CardName(string id)
+    {
+        try { string name = SabberStoneCore.Model.Cards.FromId(id)?.Name; if (!string.IsNullOrEmpty(name)) return name; }
+        catch (KeyNotFoundException) { }
+        if (id != null && id.StartsWith("VAN_", StringComparison.Ordinal))
+        {
+            if (LocalDecks.ClassicLedger.Value.TryGetValue(id, out var classic) && !string.IsNullOrEmpty(classic.Name)) return classic.Name;
+            string baseId = id.Substring(4);
+            foreach (string candidate in new[] { baseId, "CORE_" + baseId, "LEGACY_" + baseId })
+            {
+                try { string name = SabberStoneCore.Model.Cards.FromId(candidate)?.Name; if (!string.IsNullOrEmpty(name)) return name; }
+                catch (KeyNotFoundException) { }
+            }
+        }
+        return id ?? "";
+    }
     private static int RarityOrder(SabberStoneCore.Enums.Rarity rarity) => rarity == SabberStoneCore.Enums.Rarity.FREE ? -1
         : rarity == SabberStoneCore.Enums.Rarity.COMMON ? 0
         : rarity == SabberStoneCore.Enums.Rarity.RARE ? 1 : rarity == SabberStoneCore.Enums.Rarity.EPIC ? 2

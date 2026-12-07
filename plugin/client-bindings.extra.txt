@@ -10,12 +10,40 @@ site BlockingDiagnostics.Read | Field | (unknown type) # diagnostic: only logs, 
 site BlockingDiagnostics.Read | Method | (unknown type) # diagnostic: only logs, a missing member degrades to null
 site BlockingDiagnostics.Read | Property | (unknown type) # diagnostic: only logs, a missing member degrades to null
 
+# Phone hand hit testing and Harmony-injected input fields
+row M UniversalInputManager GetInputHitInfo System.Boolean(UnityEngine.Camera,UnityEngine.LayerMask,UnityEngine.RaycastHit&,System.Boolean,System.Boolean) # NativeTouchUiOption.HitInfoMask delegate
+row F InputManager m_dragging System.Boolean # AfterMiniHandPress and BeforeExpandedHandHold
+row F InputManager m_lastObjectMousedDown UnityEngine.GameObject # AfterMiniHandPress and BeforeExpandedHandHold
+row F InputManager m_lastMouseDownPosition UnityEngine.Vector3 # BeforeExpandedHandHold resets the grab origin when gliding between cards
+row F InputManager m_lastObjectTwoFingerDown UnityEngine.GameObject # AfterMiniHandPress
+row F UniversalInputManager m_isTouchMode System.Boolean # AfterUpdateIsTouchMode writes the saved Touch Controls preference
+
+# Native Classic picker and switcher
+row M DeckPickerTrayDisplay OnFormatTypePickerPopupEvent (System.String) # the Classic release uses the native popup event handler
+row M CollectionManagerDisplay CanPasteShareableDeck (ShareableDeck,System.String&) # Classic clipboard gate postfix
+row M AssetLoader LoadMaterial # Classic icon and badge loaded from the installed client
+row F CollectibleDisplay m_setFilterTray SetFilterTray # injected into the Classic set-filter patch
+row F DeckPickerTrayDisplay m_formatConfig System.Collections.Generic.Dictionary`2<VisualsFormatType,DeckPickerTrayDisplay+VisualFormatTypeConfig> # injected into the Classic tray setup patch
+row F DeckPickerTrayDisplay m_inHeroPicker System.Boolean # Harmony-injected into NativeClassicFormatUi.PrepareFormatPicker
+row F DeckPickerTrayDisplay m_visualsFormatType VisualsFormatType # Harmony-injected into NativeClassicFormatUi.OpenCollectionClassicSlot and RestoreCollectionFormat
+row F HeroPickerButton m_heroClassIcon UnityEngine.GameObject # Harmony-injected into NativeClassicFormatUi.ClassicHeroIcon
+row F SwitchFormatButton m_buttonRenderer UnityEngine.MeshRenderer # Harmony-injected into NativeClassicFormatUi.RestoreBadge and UpdateBadge
+row F SwitchFormatButton m_visualsFormatType VisualsFormatType # Harmony-injected into NativeClassicFormatUi.UpdateBadge
+site NativeClassicFormatUi.SetClassicPickerIcon | Method | (unknown type) # loads the installed Classic icon for the popup button
+site NativeClassicFormatUi.LoadMaterial | Enumerate | (unknown type) # selects the synchronous two-argument LoadMaterial overload
+site NativeClassicFormatUi.LoadMaterial | Method | (unknown type) # invokes LoadMaterial with a native AssetReference
+site NativeClassicFormatUi.ClassicHeroIcon | Method | (unknown type) # AssetLoader.LoadMaterial for the native sepia class icon
+site NativeClassicFormatUi.UpdateBadge | Method | (unknown type) # loads the badge through the same Material loader
+# CardArt.Tick
+site CardArt.Tick | Property | (unknown type) # AssetHandle<T>.Asset, read by reflection on the handle CardDef's portrait getters return (the plugin does not reference Blizzard.T5.AssetManager); a miss turns the tracker's card art off for the session
+
 # ClientBridge.HumanChoicePresentation
 row F ChoiceCardMgr m_friendlyChoicesShown # BlockingDiagnostics.Get on a typed ChoiceCardMgr: whether the friendly choice cards are shown
 site ClientBridge.HumanChoicePresentation | Property | ChoiceCardMgr.m_friendlyChoicesShown (not on this type) # row above; a miss reads as shown
 
 # ClientBridge.Initialize
 row M PrefabInstanceLoadTracker InstantiatePrefab # GetMethods().Single(name == InstantiatePrefab && 5 parameters): board load hook; a miss leaves a failed board load unretried
+row M InactivePlayerKicker CheckInactivity System.Void() # #185: the idle kicker is patched at its own source; the pinned client's method is the parameterless instance void one, and Type.EmptyTypes alone pins no return type
 row E PackOpeningDirector NewHighlightsReadyImpl # mass pack opening page iterator, transpiled by NativeUIProbe.MassPageMoveNext
 row M CollectionDeck CountCardsByStatus # NativeUIProbe.Hook with a Nullable<FormatType> parameter list, spelled differently by the scanner
 row M GameSaveDataManager Request # NativeUIProbe.Hook with a List<GameSaveKeyId> and delegate parameter list, spelled differently by the scanner
@@ -28,6 +56,9 @@ site ClientBridge.Initialize | Method | Network.SetFavoritePet (not on this type
 site ClientBridge.Initialize | Method | Network.SetFavoritePetVariant (not on this type) # rows above cover the board-load Single(...) lookup, the mass-page iterator reached through NativeUIProbe.MassPageMoveNext, and Hook calls whose generic parameter lists the scanner spells differently than the client
 site ClientBridge.Initialize | MoveNext | (unknown iterator) # rows above cover the board-load Single(...) lookup, the mass-page iterator reached through NativeUIProbe.MassPageMoveNext, and Hook calls whose generic parameter lists the scanner spells differently than the client
 site ClientBridge.Initialize | Patch | (target not known from the IL) # rows above cover the board-load Single(...) lookup, the mass-page iterator reached through NativeUIProbe.MassPageMoveNext, and Hook calls whose generic parameter lists the scanner spells differently than the client
+
+# ClientBridge.InstallAssemblePicker
+row M AlternateChoiceDisplayController ShouldUseAssembleDisplayOption System.Boolean(ChoiceCardMgr+ChoiceState,Entity) # the prefix writes a bool result; the reflected lookup pins only the parameters
 
 # ClientBridge.PatchAuraRemoval
 site ClientBridge.PatchAuraRemoval | Method | (unknown type) # engine reflection on SabberStoneCore (hash-pinned, not the client): Aura.RemoveInternal
@@ -176,8 +207,17 @@ row M HistoryManager RunFinishedCallbackAndDestroyBigCard # ReflectionBindings t
 row M HistoryManager CutoffBigCardTransformEffects # ReflectionBindings table row
 row F HistoryManager m_pendingBigCardEntry # ReflectionBindings table row
 row F HistoryManager+BigCardEntry m_finishedCallback # ReflectionBindings table row
+row F HistoryManager+BigCardEntry m_waitForSecretSpell # identifies the task whose Secret controller waits for this preview
+site NativeBigCardLoadRecovery.Initialize | Enumerate | AssetLoader.(members chosen at run time) # four-argument history prefab request and callback signature
+site NativeBigCardLoadRecovery.Initialize | Patch | (target not known from the IL) # AssetLoader.InstantiatePrefab and HistoryManager.BigCardLoadedCallback, checked by the pinned history load test
+site NativeBigCardLoadRecovery.Initialize | Field | (unknown type) # callback and Secret flag on the native load coroutine's BigCardEntry argument
 row F HistoryManager m_showingBigCard # ReflectionBindings table row
 site NativeBigCardWatchdog.ResolveAdmissionBindings | Field | HistoryManager.RunFinishedCallbackAndDestroyBigCard (not on this type) # the ReflectionBindings string table of the big-card watchdog, rows above; a miss disables the watchdog
+
+# NativeCardHistory.Spawn
+row M AssetLoader InstantiatePrefab # GetMethods().First(name == InstantiatePrefab && (AssetReference, enum) parameters): the card history's 40% card models; a miss turns the card history off for the session
+site NativeCardHistory.Spawn | Enumerate | (unknown type) # row above: the loader First(...); AssetReference op_Implicit is outside references/game
+site NativeCardHistory.Spawn | Method | (unknown type) # row above: the loader First(...); AssetReference op_Implicit is outside references/game
 
 # NativeCosmeticCheck+<>c__DisplayClass28_0`1.<Asset>b__1
 
@@ -185,9 +225,37 @@ site NativeBigCardWatchdog.ResolveAdmissionBindings | Field | HistoryManager.Run
 
 # NativeCosmeticCheck+<CheckPet>d__33.MoveNext
 
-# NativeCrafting.Prefix
-row M CraftingManager GetCardValue # Prefix(...) with a byref parameter list the scanner cannot read: CraftingManager.GetCardValue(string, premium, CardValueDbfRecord&)
-site NativeCrafting.Prefix | Method | (unknown type) # the rows above cover the one call that passes MakeByRefType parameters; the other Prefix calls are plain typeof and name literals the scanner reads
+
+# NativeClientApi only looks up the exact targets declared below.
+site NativeCrafting.Prefix | Method | (unknown type) # Network request blockers are specified by the names above
+site NativeCrafting.Initialize | Patch | (target not known from the IL) # CraftPriceMethod, CanCraftMethod and CraftEventMethod select the exact client signatures below
+site NativeHiddenEntries.Initialize | Patch | (target not known from the IL) # LuckyDrawRefreshMethods selects the exact refresh hooks below
+either M CollectionManager GetCard CollectibleCard(System.String,TAG_PREMIUM) | M CollectionManager GetCard CollectibleCard(System.String,TAG_PREMIUM,System.Int32) # 37.2 adds a premium variant parameter
+either M CollectionManager GetTrialCardCount System.Int32(System.String,TAG_PREMIUM) | M CollectionManager GetTrialCardCount System.Int32(System.String,TAG_PREMIUM,System.Int32) # 37.2 adds a premium variant parameter
+either M CollectionManager IsCardInCollection System.Boolean(System.String,TAG_PREMIUM) | M CollectionManager IsCardInCollection System.Boolean(System.String,TAG_PREMIUM,System.Int32) # 37.2 adds a premium variant parameter
+either M CollectionManager GetNumCopiesInCollection System.Int32(System.String,TAG_PREMIUM) | M CollectionManager GetNumCopiesInCollection System.Int32(System.String,TAG_PREMIUM,System.Int32) # 37.2 adds a premium variant parameter
+either M CollectionDeck CanCardBeAddedAsOwned System.Boolean(System.String,TAG_PREMIUM) | M CollectionDeck CanCardBeAddedAsOwned System.Boolean(System.String,TAG_PREMIUM,System.Int32) # 37.2 adds a premium variant parameter
+either M CollectionDeck AddCard System.Boolean(System.String,TAG_PREMIUM,System.Boolean,EntityDef,DeckRule+RuleType[]) | M CollectionDeck AddCard System.Boolean(System.String,TAG_PREMIUM,System.Int32,System.Boolean,EntityDef,DeckRule+RuleType[]) # 37.2 adds a premium variant parameter
+either M CollectionDeck InsertSlotWithCard CollectionDeckSlot(System.String,TAG_PREMIUM,System.Boolean,System.Int32) | M CollectionDeck InsertSlotWithCard CollectionDeckSlot(System.String,TAG_PREMIUM,System.Int32,System.Boolean,System.Int32) # 37.2 adds a premium variant parameter
+either M CollectionDeckSlot GetCount System.Int32(TAG_PREMIUM) | M CollectionDeckSlot GetCount System.Int32(TAG_PREMIUM,System.Int32) # 37.2 adds a premium variant parameter
+either M CollectionDeckSlot SetCount System.Void(System.Int32,TAG_PREMIUM) | M CollectionDeckSlot SetCount System.Void(System.Int32,TAG_PREMIUM,System.Int32) # 37.2 adds a premium variant parameter
+either M CraftingManager CanUpgradeCardToGolden CraftingManager+CanCraftCardResult(System.String,TAG_PREMIUM,EntityDef) | M CraftingManager CanUpgradeCardToGolden CraftingManager+CanCraftCardResult(System.String,TAG_PREMIUM,System.Int32,EntityDef) # 37.2 adds a premium variant parameter
+either M CraftingManager CanCraftCardRightNow CraftingManager+CanCraftCardResult(EntityDef,TAG_PREMIUM) | M CraftingManager CanCraftCardRightNow CraftingManager+CanCraftCardResult(EntityDef,TAG_PREMIUM,System.Int32) # 37.2 adds a premium variant parameter
+either M CraftingManager GetShownCardInfo System.Boolean(EntityDef&,TAG_PREMIUM&) | M CraftingManager GetShownCardInfo System.Boolean(EntityDef&,TAG_PREMIUM&,System.Int32&) # 37.2 adds a premium variant parameter
+either M CraftingUI IsCraftingEventForCardActive System.Boolean(System.String,TAG_PREMIUM,System.Boolean&) | M CraftingUI IsCraftingEventForCardActive System.Boolean(System.String,TAG_PREMIUM,System.Int32,System.Boolean&) # 37.2 adds a premium variant parameter
+either M RewardUtils InitializeRewardItemDataModel System.Boolean(Hearthstone.DataModels.RewardItemDataModel,TAG_RARITY,TAG_PREMIUM,System.String&) | M RewardUtils InitializeRewardItemDataModel System.Boolean(Hearthstone.DataModels.RewardItemDataModel,TAG_RARITY,TAG_PREMIUM,System.Int32,System.String&) # 37.2 adds a premium variant parameter
+either M CardDef GetPortraitTexturePath System.String(TAG_PREMIUM,System.Boolean,TAG_PREMIUM&) | M CardDef GetPortraitTexturePath System.String(TAG_PREMIUM,System.Int32,System.Boolean,TAG_PREMIUM&) # 37.2 adds a premium variant parameter
+either M CardDef GetPortraitMaterialPath System.String(TAG_PREMIUM) | M CardDef GetPortraitMaterialPath System.String(TAG_PREMIUM,System.Int32) # 37.2 adds a premium variant parameter
+either M CardDef GetPortraitTexture Blizzard.T5.AssetManager.AssetHandle`1<UnityEngine.Texture>(TAG_PREMIUM,System.Boolean,System.Boolean) | M CardDef GetPortraitTexture Blizzard.T5.AssetManager.AssetHandle`1<UnityEngine.Texture>(TAG_PREMIUM,System.Int32,System.Boolean,System.Boolean) # 37.2 adds a premium variant parameter
+either M CardDef GetPortraitMaterial Blizzard.T5.AssetManager.AssetHandle`1<UnityEngine.Material>(TAG_PREMIUM) | M CardDef GetPortraitMaterial Blizzard.T5.AssetManager.AssetHandle`1<UnityEngine.Material>(TAG_PREMIUM,System.Int32) # 37.2 adds a premium variant parameter
+either M CardDef GetDeckCardBarPortrait Blizzard.T5.AssetManager.AssetHandle`1<UnityEngine.Material>(TAG_PREMIUM) | M CardDef GetDeckCardBarPortrait Blizzard.T5.AssetManager.AssetHandle`1<UnityEngine.Material>(TAG_PREMIUM,System.Int32) # 37.2 adds a premium variant parameter
+either M CraftingManager GetCardValue NetCache+CardValue(System.String,TAG_PREMIUM,CardValueDbfRecord&) | M CraftingManager GetCardValue NetCache+CardValue(System.String,TAG_PREMIUM,System.Int32,CardValueDbfRecord&) # 37.2 adds a premium variant parameter
+either C CardRewardData .ctor System.Void(System.String,TAG_PREMIUM,System.Int32,System.Boolean) | C CardRewardData .ctor System.Void(System.String,TAG_PREMIUM,System.Int32,System.Boolean,System.Int32) # 37.2 adds a premium variant parameter
+either M Hearthstone.Store.ProductDataService SetProduct System.Boolean(Network+Bundle) | M Hearthstone.Store.ProductDataService UpdateServerProduct System.Boolean(Network+Bundle) # 37.2 renames the server-bundle updater
+either M Hearthstone.Store.ProductDataService get_ProductCatalog System.Collections.Generic.HashSet`1<System.Int64>() | M Hearthstone.Store.ProductDataService get_KnownPmtIds System.Collections.Generic.HashSet`1<System.Int64>() # 37.2 renames the product ID set
+either M Hearthstone.Store.ProductDataService ReconcileHearthstoneServerAndCommerceSdkProducts System.Collections.Generic.IList`1<Hearthstone.Store.ProductInfo>() | M Hearthstone.Store.ProductDataService RemoveInvalidProductInfos System.Void() # 37.2 replaces shop reconciliation
+either M LuckyDrawButton OnEnable System.Void() | M LuckyDrawButton RefreshData System.Boolean() # 37.2 refreshes its button through RefreshData
+either M LuckyDrawButton SetButtonEnabledAndVisible System.Void(System.Boolean) | M LuckyDrawButton RefreshData System.Boolean() # 37.2 refreshes its button through RefreshData
 
 # NativeCrafting.SetUiText
 site NativeCrafting.SetUiText | Property | (unknown type) # UberText.Text on CraftingUI.m_craftValue (a compiled row); UberText is outside references/game; a miss throws in the token craft cost label (#74)
@@ -317,8 +385,7 @@ row M Hub HandleAreanaButtonPressed # NativeHiddenEntries string table (hides re
 row M Hub HandleBaconButtonPressed # NativeHiddenEntries string table (hides retail UI); a miss only warns and leaves the retail control showing
 row M Hub HandleGameModesButtonPressed # NativeHiddenEntries string table (hides retail UI); a miss only warns and leaves the retail control showing
 row M Hub OnBoxButtonPressed # NativeHiddenEntries string table (hides retail UI); a miss only warns and leaves the retail control showing
-row M LuckyDrawButton OnEnable # NativeHiddenEntries string table (hides retail UI); a miss only warns and leaves the retail control showing
-row M LuckyDrawButton SetButtonEnabledAndVisible # NativeHiddenEntries string table (hides retail UI); a miss only warns and leaves the retail control showing
+row M LuckyDrawButton Awake # NativeHiddenEntries string table (hides retail UI); a miss only warns and leaves the retail control showing
 row M LuckyDrawButton ShowLuckyDraw # NativeHiddenEntries string table (hides retail UI); a miss only warns and leaves the retail control showing
 row M LuckyDrawButtonController Show # NativeHiddenEntries string table (hides retail UI); a miss only warns and leaves the retail control showing
 row M MiscellaneousMenu OnCreditsButtonReleased # NativeHiddenEntries string table (hides retail UI); a miss only warns and leaves the retail control showing
@@ -369,6 +436,10 @@ site NativeOptionsPanels.Open | Method | (unknown type) # NativeRewardUI.LoadRaw
 # NativeProfileMenu.Header
 site NativeProfileMenu.Header | Property | (unknown type) # UberText.Text on ButtonListMenuDef.m_headerText (a compiled row); UberText is outside references/game; save-picker title text only
 
+# NativeRunModes.Install
+row M AdventureDungeonCrawlDisplay OnNavigateBack System.Boolean() # its prefix answers for it (ref bool __result), and the client's navigation drops a handler only when it answers true: the lookup by name alone pins no return type
+row M EndGameScreen ContinueEvents System.Boolean() # its prefix answers for it (ref bool __result): the lookup by name alone pins no return type
+
 # NativeResultsUI.BeforeAwake
 site NativeResultsUI.BeforeAwake | Property | (unknown type) # UberText.Text on EndGameScreen.m_continueText (UberText is outside references/game); the continue text is hidden anyway
 
@@ -393,7 +464,6 @@ site NativeRewardUI.BeginAnimation | Method | (unknown type) # rows above: the l
 # NativeRewardUI.BoosterActorAvailable
 row M AssetLoader IsRuntimeAssetVariantAvailable # GetMethods().Single(name == IsRuntimeAssetVariantAvailable && 2 parameters): decides whether a booster box actor can be shown
 site NativeRewardUI.BoosterActorAvailable | Enumerate | (unknown type) # row above: the loader Single(...) lookup
-site NativeRewardUI.BoosterActorAvailable | Method | (unknown type) # row above: the loader Single(...) lookup
 
 # NativeRewardUI.CloneDone
 row M Spell ActivateState # extra Done/Rematch buttons play the BIRTH state; a miss only leaves the button without its show animation
@@ -510,14 +580,14 @@ row M SoundManager Play # GetDeclaredMethods().Single(name == Play && 4 paramete
 site NativeTurnTimerOption.Initialize | Enumerate | SoundManager.(members chosen at run time) # row above: the Single(...) lookup
 site NativeTurnTimerOption.Initialize | Patch | (target not known from the IL) # row above: the Single(...) lookup
 
-# NativeUIProbe+<>c__DisplayClass209_0.<CurrentRecipeGuide>b__0
+# NativeUIProbe+<>c__DisplayClass215_0.<CurrentRecipeGuide>b__0
 row F DeckTemplatePicker m_currentSelectedDeck # recipe guide: which template is selected
-site NativeUIProbe+<>c__DisplayClass209_0.<CurrentRecipeGuide>b__0 | Field | (unknown type) # FindCurrentRecipeGuide reads the picker's selected template; recipe guide only
+site NativeUIProbe+<>c__DisplayClass215_0.<CurrentRecipeGuide>b__0 | Field | (unknown type) # FindCurrentRecipeGuide reads the picker's selected template; recipe guide only
 
-# NativeUIProbe+<MassBoosterOpened>d__422.MoveNext
+# NativeUIProbe+<MassBoosterOpened>d__428.MoveNext
 row F PackOpeningDirector m_massPackOpeningHighlights # mass pack opening: the widgets must have loaded before the receipt is fed
 row F PackOpeningDirector m_massPackOpeningSummary # mass pack opening: the widgets must have loaded before the receipt is fed
-site NativeUIProbe+<MassBoosterOpened>d__422.MoveNext | Field | (unknown type) # director is a local typed PackOpeningDirector; rows above. A miss fails the pack opening closed
+site NativeUIProbe+<MassBoosterOpened>d__428.MoveNext | Field | (unknown type) # director is a local typed PackOpeningDirector; rows above. A miss fails the pack opening closed
 
 # NativeUIProbe.Batch
 row F NetCache+NetCacheBatchRequest m_requests # cache batch requests are made non-reloading while the probe is active
@@ -556,9 +626,11 @@ site NativeUIProbe.Hook | Method | (unknown type) # rows above cover the Hook ca
 row M EntityBase GetTag # GetMethods().Single(name == GetTag && 1 parameter of int or GAME_TAG): preview tag hooks
 row M NetCache OnNetCacheObjReceived # NativeUIProjection.ResolvePublisher: the one generic non-public publisher
 row E PackOpeningDirector NewHighlightsReadyImpl # mass pack opening page iterator
+row M CollectionManager FilterOutCardWithCoreOrWondersCounterparts System.Void(System.Collections.Generic.List`1<CollectibleCard>) # #184 Classic reprint merge: the scanner drops the type argument from the reflected List<CollectibleCard>
 site NativeUIProbe.Initialize | Enumerate | EntityBase.(members chosen at run time) # rows above: EntityBase GetTag Single(...), the NetCache publisher lookup and the mass-page iterator (MassPageMoveNext)
 site NativeUIProbe.Initialize | Enumerate | NetCache.(members chosen at run time) # rows above: EntityBase GetTag Single(...), the NetCache publisher lookup and the mass-page iterator (MassPageMoveNext)
 site NativeUIProbe.Initialize | Patch | (target not known from the IL) # rows above: EntityBase GetTag Single(...), the NetCache publisher lookup and the mass-page iterator (MassPageMoveNext)
+site NativeUIProbe.Initialize | Method | CollectionManager.FilterOutCardWithCoreOrWondersCounterparts (not on this type) # row above: the scanner cannot spell the closed generic the overload pin passes
 
 # NativeUIProbe.InitializeDeckLimits
 row M DeckTrayDeckListContent CreateTraySections # DeckLimitSites table: transpiler replaces the retail 27-deck literals
@@ -608,9 +680,9 @@ site ProfileFormKit.Request | Method | (unknown type) # NativeRewardUI.LoadRaw l
 # Added after the review: closures and table rows the scanner now follows
 site NativeAchievementStep+<>c__DisplayClass94_0.<SerializedAudioFields>b__1 | Property | (unknown type) # diagnostic: only logs, a missing member degrades to null
 site NativeBigCardWatchdog.ResolveAdmissionBindings | Field | HistoryManager+BigCardEntry.RunFinishedCallbackAndDestroyBigCard (not on this type) # the row table's Method rows read as Field names on the other type; the real rows are listed above
-site NativeShop+<>c__DisplayClass263_1.<.cctor>b__7 | Field | (unknown type) # the lazy resolver of NativeShop.ReflectionBindings, whose rows the scanner reads directly
-site NativeShop+<>c__DisplayClass263_1.<.cctor>b__7 | Method | (unknown type) # the lazy resolver of NativeShop.ReflectionBindings, whose rows the scanner reads directly
-site NativeShop+<>c__DisplayClass263_1.<.cctor>b__7 | Property | (unknown type) # the lazy resolver of NativeShop.ReflectionBindings, whose rows the scanner reads directly
+site NativeShop+<>c__DisplayClass265_1.<.cctor>b__7 | Field | (unknown type) # the lazy resolver of NativeShop.ReflectionBindings, whose rows the scanner reads directly
+site NativeShop+<>c__DisplayClass265_1.<.cctor>b__7 | Method | (unknown type) # the lazy resolver of NativeShop.ReflectionBindings, whose rows the scanner reads directly
+site NativeShop+<>c__DisplayClass265_1.<.cctor>b__7 | Property | (unknown type) # the lazy resolver of NativeShop.ReflectionBindings, whose rows the scanner reads directly
 site NativeUIProbe.BeforeMassRevealAll | Field | (unknown type) # reads the same PackOpeningDirector fields as MassPageCards, rowed under the pack reveal proof
 site NativeUIProbe.MassPageCards | Field | (unknown type) # m_massPackOpeningHiddenCards and HiddenCards.m_cards, rowed under the pack reveal proof
 site NativeBigCardWatchdog.ResolveAdmissionBindings | Field | HistoryManager+BigCardEntry.CutoffBigCardTransformEffects (not on this type) # the row table splits on row[0], and the scan reads both arms; the real field and method rows are listed under NativeBigCardWatchdog above

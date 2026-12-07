@@ -16,8 +16,9 @@ internal static class HandheldUi
     private static ConfigEntry<bool> enabled;
     private static CheckBox checkbox;
     private static bool failed;
-    internal static bool Enabled => !failed && enabled != null && enabled.Value;
-    internal const string Label = "Handheld UI";
+    private static bool SavedEnabled => enabled != null && enabled.Value;
+    internal static bool Enabled => !failed && SavedEnabled && !TouchUiMode.IsActive(NativeTouchUiOption.Running);
+    internal const string Label = "Legacy Handheld UI";
     // The panel's checkbox; null when unavailable.
     internal static CheckBox Checkbox => checkbox;
 
@@ -69,14 +70,14 @@ internal static class HandheldUi
     internal static void Attach(CheckBox box)
     {
         if (enabled == null) throw new InvalidOperationException("Handheld UI not initialized");
-        box.SetChecked(Enabled);
+        box.SetChecked(SavedEnabled);
         box.AddEventListener(UIEventType.RELEASE, _ => Set(box.IsChecked()));
         checkbox = box;
     }
 
     internal static void Sync()
     {
-        try { if (checkbox != null) checkbox.SetChecked(Enabled); }
+        try { if (checkbox != null) checkbox.SetChecked(SavedEnabled); }
         catch (Exception error) { log?.LogWarning("HANDHELD_UI checkbox sync: " + error.Message); }
     }
 }

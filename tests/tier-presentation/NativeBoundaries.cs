@@ -111,7 +111,7 @@ namespace UnityEngine
     public static class GUI { public static Matrix4x4 matrix; public static GUISkin skin = new(); public static void Box(Rect r, GUIContent c) { } public static void Label(Rect r, string t, GUIStyle s) { } }
     public static class Screen { public static int width = 1280, height = 720; }
 }
-namespace PegasusShared { public enum FormatType { FT_WILD = 1, FT_STANDARD = 2 } public enum TAG_RARITY { EPIC } public enum TAG_PREMIUM { NORMAL } }
+namespace PegasusShared { public enum FormatType { FT_WILD = 1, FT_STANDARD = 2, FT_CLASSIC = 3 } public enum TAG_RARITY { EPIC } public enum TAG_PREMIUM { NORMAL } }
 namespace Hearthstone.UI
 {
     public class WidgetInstance : UnityEngine.MonoBehaviour
@@ -185,7 +185,7 @@ public class DialogManager
 }
 internal interface ILocalTierRewardStep { bool AwaitingPlayer { get; } void Present(LocalResultsReceipt receipt, Action done); void Retire(); }
 internal class LocalTierReward { }
-internal class LocalResultsReceipt { public string MatchId; public IReadOnlyList<LocalTierReward> TierRewards; }
+internal class LocalResultsReceipt { public bool Classic; public string MatchId; public IReadOnlyList<LocalTierReward> TierRewards; }
 internal enum LocalTierRewardTileKind { Pack, CardBack, RandomCard }
 internal class LocalTierRewardTile { public LocalTierRewardTileKind Kind; public int Id, Count; public string Rarity; }
 internal class LocalTierRewardPlan

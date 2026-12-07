@@ -38,7 +38,9 @@ namespace SabberStoneCore.Actions
             }
         }
 
-        public static int AttackLimit(ICharacter source) => source[GameTag.MEGA_WINDFURY] > 0 ? 4 : source.HasWindfury ? 2 : 1;
+        // A hero's weapon with Mega-Windfury (Dungeon Run's Vorpal Dagger) counts like its Windfury does.
+        public static int AttackLimit(ICharacter source) => source[GameTag.MEGA_WINDFURY] > 0
+            || source is Hero { Weapon: not null } hero && hero.Weapon[GameTag.MEGA_WINDFURY] > 0 ? 4 : source.HasWindfury ? 2 : 1;
 
         // Fyrakk the Blazing: "Immune to Fire spells." It is his text, not a tag, so silence switches it off.
         public static bool PreventsFire(CardType sourceType, int school, ICharacter target) =>
@@ -57,6 +59,16 @@ namespace SabberStoneCore.Actions
                 if (provider[DoubleRace] > 0 && source.Card.IsRace((Race)provider[DoubleRace])) multiplier = Math.Min(int.MaxValue, multiplier * 2);
             }
             return (int)Math.Min(int.MaxValue, Math.Min(int.MaxValue, Math.Max(0L, damage + addition)) * multiplier);
+        }
+
+        // Bolf redirects the remaining hit in PREDAMAGE. Leave its amount intact, regardless of the minions' play order.
+        // Otherwise Animated Armor caps the whole hit, including the portion absorbed by Armor.
+        internal static int CapHeroDamage(Hero target, int damage)
+        {
+            if (target == null || damage <= 1) return damage;
+            var board = target.Controller.BoardZone;
+            return board.AnyInteractable(m => m.Card.Id == "LOE_119" && !m.IsSilenced && !m.IsDead)
+                && !board.AnyInteractable(m => m.Card.Id == "AT_124" && m.ActivatedTrigger?.IsActive == true) ? 1 : damage;
         }
 
         internal static bool ReplaceDamage(Hero target, int damage)

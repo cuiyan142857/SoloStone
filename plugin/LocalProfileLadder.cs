@@ -9,29 +9,37 @@ public sealed partial class LocalProfile
     // the rest is seeded from settled history; the first settlement persists the seeded state.
     public LadderPosition Ladder => EffectiveLadder(data);
     // Direction of the last ladder move that changed stars, for the native medal's 0/3-vs-3/3 form (LadderRules.Medal).
-    public bool LadderArrivedByWin => data.Matches.Select(match => match.Ladder)
+    public int? ClassicLegendNumber => ClassicLadder.LegendReached
+        ? LegendNumberAt(ClassicLadder.Rating, RankedMatches(data, true).Count) : null;
+    public LadderPosition ClassicLadder => FormatLadder(data, true);
+    public IReadOnlyList<LocalMatchRecord> ClassicRankedHistory => RankedMatches(data, true).Select(Copy).ToArray();
+    public IReadOnlyList<LocalMatchRecord> ClassicCasualHistory => data.Matches.Where(m => m.Mode == CasualRules.ClassicMode).Select(Copy).ToArray();
+    public double ClassicCasualRating => data.ClassicCasualRating ?? LadderRules.StartRating;
+    public bool LadderArrivedByWin => ArrivedByWin(false);
+    public bool ArrivedByWin(bool classic) => RankedMatches(data, classic).Select(match => match.Ladder)
         .LastOrDefault(r => r != null && r.LadderRuleVersion >= LadderRules.RuleVersion && r.StarsGained != 0)?.StarsGained > 0;
     public LocalLadderReceipt LadderReceipt(string matchId) => Copy(data.Matches.SingleOrDefault(match => match.Id == matchId)?.Ladder);
 
-    private static LadderPosition LadderOf(LocalProfileData profile)
+    private static LadderPosition LadderOf(LocalProfileData profile) => FormatLadder(profile, false);
+    private static LadderPosition FormatLadder(LocalProfileData profile, bool classic)
     {
-        var state = profile.LadderState;
-        if (profile.LadderRuleVersion == LadderRules.RuleVersion)
+        var state = classic ? profile.ClassicLadderState : profile.LadderState;
+        if ((classic ? profile.ClassicLadderRuleVersion : profile.LadderRuleVersion) == LadderRules.RuleVersion)
             return LadderRules.Validate(new LadderPosition {
                 StarIndex = state.StarIndex, BestStarIndex = state.BestStarIndex, Multiplier = state.Multiplier,
                 StreakWins = state.StreakWins, PlacementGames = state.PlacementGames, Rating = state.HiddenRating.Value,
                 LegendReached = state.LegendReached
             });
-        return LegacySeed(RankedMatches(profile));
+        return LegacySeed(RankedMatches(profile, classic));
     }
 
     // #37: the ladder reads ranked matches only. A Casual record never carries a ladder receipt and never moves stars,
     // hidden rating, calibration, Legend number or the NPC field's drift epoch.
-    internal static List<LocalMatchRecord> RankedMatches(LocalProfileData profile) =>
-        profile.Matches.Where(match => ArenaRules.IsRanked(match.Mode)).ToList();
-    internal int RankedMatchCount => data.Matches.Count(match => ArenaRules.IsRanked(match.Mode));
+    internal static List<LocalMatchRecord> RankedMatches(LocalProfileData profile, bool classic = false) =>
+        profile.Matches.Where(match => classic ? match.Mode == CasualRules.ClassicRanked : match.Mode == null).ToList();
+    internal int RankedMatchCount => data.Matches.Count(match => match.Mode == null);
     public IReadOnlyList<LocalMatchRecord> RankedHistory => RankedMatches(data).Select(Copy).ToArray();
-    public IReadOnlyList<LocalMatchRecord> CasualHistory => data.Matches.Where(match => CasualRules.IsCasual(match.Mode)).Select(Copy).ToArray();
+    public IReadOnlyList<LocalMatchRecord> CasualHistory => data.Matches.Where(match => CasualRules.IsStandardCasual(match.Mode)).Select(Copy).ToArray();
     // Hidden Casual matchmaking rating: the stored one, else the seed the first Casual settlement will store.
     public double CasualRating => data.CasualRating ?? CasualRules.Seed(EffectiveLadder(data).Rating);
 
@@ -39,18 +47,30 @@ public sealed partial class LocalProfile
     // Remembers the native picker's mode for the next launch; a no-op when unchanged (no commit per picker open).
     public void SetPreferredPlayMode(bool casual)
     {
-        if (casual == PrefersCasual) return;
+        SetPreferredPlayMode(casual, IsClassicPreferred);
+    }
+
+    public bool IsClassicPreferred => data.PlayMode == CasualRules.ClassicMode || data.PlayMode == CasualRules.ClassicRanked;
+    public void SetPreferredPlayMode(bool casual, bool classic)
+    {
+        // A fallback session can play Standard without overwriting the format remembered on a compatible client.
+        if ((classic || IsClassicPreferred) && !FairPackRules.IsKnown(FairPackRules.Classic)) return;
+        string mode = classic ? (casual ? CasualRules.ClassicMode : CasualRules.ClassicRanked) : casual ? CasualRules.Mode : null;
+        if (mode == data.PlayMode) return;
         var next = Snapshot();
-        next.PlayMode = casual ? CasualRules.Mode : null;
+        next.PlayMode = mode;
         Commit(next);
     }
 
-    private LocalCasualReceipt SettleCasual(LocalProfileData next, string result, double? opponentRating)
+    private LocalCasualReceipt SettleCasual(LocalProfileData next, string mode, string result, double? opponentRating)
     {
-        double before = next.CasualRating ?? CasualRules.Seed(EffectiveLadder(next).Rating);
+        bool classic = mode == CasualRules.ClassicMode;
+        double before = classic ? next.ClassicCasualRating ?? LadderRules.StartRating
+            : next.CasualRating ?? CasualRules.Seed(EffectiveLadder(next).Rating);
         double opponent = opponentRating ?? before;
         double after = CasualRules.Apply(before, result, opponent);
-        next.CasualRating = after;
+        if (classic) next.ClassicCasualRating = after;
+        else next.CasualRating = after;
         return new LocalCasualReceipt { RatingBefore = before, RatingAfter = after, OpponentRating = opponent };
     }
 
@@ -61,11 +81,11 @@ public sealed partial class LocalProfile
     {
         if (profile.CasualRating.HasValue && !CasualRules.ValidRating(profile.CasualRating.Value))
             throw new InvalidOperationException("Invalid Casual rating.");
-        if (profile.PlayMode != null && !CasualRules.IsCasual(profile.PlayMode)) throw new InvalidOperationException("Unknown play mode.");
-        double? last = null;
+        if (profile.PlayMode != null && profile.PlayMode != CasualRules.ClassicRanked && !CasualRules.IsCasual(profile.PlayMode)) throw new InvalidOperationException("Unknown play mode.");
+        double? standardLast = null, classicLast = null;
         foreach (var match in profile.Matches.Concat(profile.Pending == null ? Enumerable.Empty<LocalMatchRecord>() : new[] { profile.Pending }))
         {
-            if (match.Mode != null && !CasualRules.IsCasual(match.Mode) && !ArenaRules.IsArena(match.Mode)) throw new InvalidOperationException("Unknown match mode.");
+            if (match.Mode != null && match.Mode != CasualRules.ClassicRanked && !CasualRules.IsCasual(match.Mode) && !ArenaRules.IsArena(match.Mode)) throw new InvalidOperationException("Unknown match mode.");
             bool settled = match != profile.Pending;
             // Arena (#6): a run's match has neither a ladder nor a Casual receipt and must name its run; no other mode may.
             if (ArenaRules.IsArena(match.Mode)) {
@@ -82,6 +102,8 @@ public sealed partial class LocalProfile
                 if (match.Casual != null) throw new InvalidOperationException("Casual receipt on a ranked or pending match.");
                 continue;
             }
+            bool classic = match.Mode == CasualRules.ClassicMode;
+            double? last = classic ? classicLast ?? LadderRules.StartRating : standardLast;
             var r = match.Casual;
             if (r == null || match.Ladder != null || (match.TierRewards != null && match.TierRewards.Count != 0)
                 || !CasualRules.ValidRating(r.RatingBefore) || !CasualRules.ValidRating(r.RatingAfter)
@@ -89,9 +111,12 @@ public sealed partial class LocalProfile
                 || (last.HasValue && Math.Abs(last.Value - r.RatingBefore) > RatingTolerance)
                 || Math.Abs(CasualRules.Apply(r.RatingBefore, match.Result, r.OpponentRating) - r.RatingAfter) > RatingTolerance)
                 throw new InvalidOperationException("Invalid Casual receipt.");
-            last = r.RatingAfter;
+            if (classic) classicLast = r.RatingAfter;
+            else standardLast = r.RatingAfter;
         }
-        if (last.HasValue != profile.CasualRating.HasValue || (last.HasValue && Math.Abs(last.Value - profile.CasualRating.Value) > RatingTolerance))
+        bool Matches(double? stored, double? expected) => stored.HasValue == expected.HasValue &&
+            (!stored.HasValue || (CasualRules.ValidRating(stored.Value) && Math.Abs(stored.Value - expected.Value) <= RatingTolerance));
+        if (!Matches(profile.CasualRating, standardLast) || !Matches(profile.ClassicCasualRating, classicLast))
             throw new InvalidOperationException("Casual rating does not match the last Casual receipt.");
     }
 
@@ -107,7 +132,7 @@ public sealed partial class LocalProfile
     }
 
     private LadderPosition EffectiveLadder(LocalProfileData profile) => profileOptions.StartLegendOne
-        && profile.LadderRuleVersion == 0 && !profile.Matches.Any(match => ArenaRules.IsRanked(match.Mode)) ? CheatLegendOne(profileOptions.LegendRating) : LadderOf(profile);
+        && profile.LadderRuleVersion == 0 && !profile.Matches.Any(match => match.Mode == null) ? CheatLegendOne(profileOptions.LegendRating) : LadderOf(profile);
 
     // The reservation's position, derived from history alone so the first ladder receipt can be checked against it:
     // star index = the legacy fold; best = the fold at V10 migration (matches without receipts), then its running
@@ -125,11 +150,12 @@ public sealed partial class LocalProfile
         return LadderRules.Seed(stars, best, history);
     }
 
+    internal double? ClassicPlacementRating => PreviousPlacementRating(data, ClassicLadder, true);
     internal double? PlacementRating => PreviousPlacementRating(data, Ladder);
 
-    private static double? PreviousPlacementRating(LocalProfileData profile, LadderPosition before) =>
+    private static double? PreviousPlacementRating(LocalProfileData profile, LadderPosition before, bool classic = false) =>
         before.PlacementGames < LadderRules.PlacementLength
-            ? profile.Matches.LastOrDefault(match => ArenaRules.IsRanked(match.Mode))?.Ladder?.PlacementRatingAfter
+            ? RankedMatches(profile, classic).LastOrDefault()?.Ladder?.PlacementRatingAfter
             : null;
 
     private static LocalPlacementOpponent Copy(LocalPlacementOpponent placement) => placement == null ? null :
@@ -138,20 +164,21 @@ public sealed partial class LocalProfile
     // Applies one settled match to the snapshot's ladder state; call before the match joins the snapshot's history.
     private LocalLadderReceipt SettleLadder(LocalProfileData next, LocalMatchRecord match, string result, double? opponentRating)
     {
-        var before = EffectiveLadder(next);
-        double? placementRating = PreviousPlacementRating(next, before);
+        bool classic = match.Mode == CasualRules.ClassicRanked;
+        var before = classic ? FormatLadder(next, true) : EffectiveLadder(next);
+        double? placementRating = PreviousPlacementRating(next, before, classic);
         // A legacy opponent has no rating. Each Elo calculation treats it as equally rated to the player.
         if (opponentRating == null && placementRating.HasValue && match.PlacementOpponent == null)
             match.PlacementOpponent = new LocalPlacementOpponent { Rating = placementRating.Value };
         var step = LadderRules.Apply(before, LadderRules.Outcome(result), opponentRating ?? before.Rating, GrindTiers.Find(match.GrindTier).Ladder,
             placementRating, match.PlacementOpponent?.Rating);
         var after = step.After;
-        var state = next.LadderState ?? new LocalLadderState();
+        var state = (classic ? next.ClassicLadderState : next.LadderState) ?? new LocalLadderState();
         state.StarIndex = after.StarIndex; state.BestStarIndex = after.BestStarIndex; state.Multiplier = after.Multiplier;
         state.StreakWins = after.StreakWins; state.PlacementGames = after.PlacementGames; state.HiddenRating = after.Rating;
         state.LegendReached = after.LegendReached;
-        next.LadderState = state;
-        next.LadderRuleVersion = LadderRules.RuleVersion;
+        if (classic) { next.ClassicLadderState = state; next.ClassicLadderRuleVersion = LadderRules.RuleVersion; }
+        else { next.LadderState = state; next.LadderRuleVersion = LadderRules.RuleVersion; }
         return new LocalLadderReceipt {
             LadderRuleVersion = LadderRules.RuleVersion, Outcome = step.Outcome.ToString(),
             StarsBefore = before.StarIndex, StarsAfter = after.StarIndex, BestBefore = before.BestStarIndex, BestAfter = after.BestStarIndex,
@@ -189,36 +216,39 @@ public sealed partial class LocalProfile
     // Replay the frozen old seed/receipts, with one derived difficulty transition at the persisted boundary.
     private static void ValidateLadder(LocalProfileData profile, double legendRating = 0)
     {
-        try { ValidateLadderCore(profile, legendRating); }
+        try { ValidateCasual(profile); ValidateLadderCore(profile, legendRating, false); ValidateLadderCore(profile, 0, true); }
         catch (ArgumentException error) { throw new InvalidOperationException("Invalid ladder state: " + error.Message); }
     }
 
-    private static void ValidateLadderCore(LocalProfileData profile, double legendRating)
+    private static void ValidateLadderCore(LocalProfileData profile, double legendRating, bool classic)
     {
         if (profile.Pending?.Ladder != null) throw new InvalidOperationException("Pending match with a ladder receipt.");
-        if (profile.Pending?.PlacementOpponent != null && LadderOf(profile).PlacementGames >= LadderRules.PlacementLength)
+        if (profile.Pending?.PlacementOpponent != null && (profile.Pending.Mode == CasualRules.ClassicRanked) == classic && FormatLadder(profile, classic).PlacementGames >= LadderRules.PlacementLength)
             throw new InvalidOperationException("Pending placement opponent outside placement.");
-        ValidateCasual(profile);
-        var matches = RankedMatches(profile);
-        var marker = profile.LadderCalibration;
-        int legacy = LegacyPrefix(profile);
+        var matches = RankedMatches(profile, classic);
+        if (classic) ValidateClassicMilestones(profile, matches);
+        var marker = classic ? profile.ClassicLadderCalibration : profile.LadderCalibration;
+        int version = classic ? profile.ClassicLadderRuleVersion : profile.LadderRuleVersion;
+        var state = classic ? profile.ClassicLadderState : profile.LadderState;
+        int legacy = classic ? 0 : LegacyPrefix(profile);
+        if (classic && version == 0 && state != null) throw new InvalidOperationException("Unexpected Classic ladder state.");
         var expected = legendRating > 0 && legacy == 0 ? CheatLegendOne(legendRating) : LegacySeed(matches.Take(legacy));
         if (marker != null && (marker.Version != 1 || marker.MatchCount < legacy || marker.MatchCount > matches.Count
             || legacy == 0 || expected.PlacementGames != LadderRules.PlacementLength))
             throw new InvalidOperationException("Invalid ladder calibration.");
         // Profile rule version 0 = V10 reservation (receipts, if any, are the folded legacy rule 1).
-        if (profile.LadderRuleVersion != 0 && profile.LadderRuleVersion != LadderRules.RuleVersion)
+        if (version != 0 && version != LadderRules.RuleVersion)
             throw new InvalidOperationException("Unknown ladder rule version.");
-        if (profile.LadderRuleVersion == 0)
+        if (version == 0)
         {
             if (marker != null || legacy != matches.Count)
                 throw new InvalidOperationException("Ladder receipt/calibration without ladder state.");
-            LadderOf(profile);
+            FormatLadder(profile, classic);
             return;
         }
-        if (profile.LadderState == null || profile.LadderState.HiddenRating == null)
+        if (state?.HiddenRating == null)
             throw new InvalidOperationException("Missing ladder state.");
-        var position = LadderOf(profile);
+        var position = FormatLadder(profile, classic);
         if (matches.Count == 0 && marker == null && Same(position, LadderRules.Fresh())) return;
         double? placementRating = null;
         for (int i = legacy; i <= matches.Count; i++)

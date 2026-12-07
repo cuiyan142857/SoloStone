@@ -180,7 +180,10 @@ namespace SoloStone
         }
         public void FirewallCancelled(string reason) {
             FirewallActive = false; Phase = RunPhase.NeedsFirewall; Rows[4].State = RowState.Failed; CopyMayExist = false; ExitCode = 1;
-            Message = "Windows permission was cancelled. Your copy is kept and nothing needs copying again. SoloStone cannot start until the internet block is in place. Click \"" + Texts.AskAgain + "\" to be asked again.";
+            // The reason is the batch runner's own sentence, so it says what actually happened — including how many
+            // permission steps finished when Windows asked more than once (#236). Only the way forward is ours to add.
+            Message = (string.IsNullOrEmpty(reason) ? "Windows permission was cancelled." : reason)
+                + " Nothing needs copying again. Click \"" + Texts.AskAgain + "\" to be asked again.";
         }
         public void Done() {
             FirewallActive = false; Phase = RunPhase.Done; ExitCode = 0;

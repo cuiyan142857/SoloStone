@@ -5,7 +5,7 @@ using SabberStoneCore.Model.Entities;
 
 namespace SabberStoneCore.Model.Effects
 {
-    public enum SelectorSource { Hand, Board, CapturedEntities, PlayTargetOrBoard, DeathrattleBoard, HandOrBoard }
+    public enum SelectorSource { Hand, Board, CapturedEntities, PlayTargetOrBoard, DeathrattleBoard, HandOrBoard, CapturedBoard }
     public enum SelectorSide { Friendly, Enemy, Both }
     public enum EmptySelectorAction { Continue, StopRecipe }
 
@@ -21,7 +21,8 @@ namespace SabberStoneCore.Model.Effects
         public string GroupKey { get; }
         public bool ExcludePlayTarget { get; }
         public bool UsePlayTarget => Source == SelectorSource.PlayTargetOrBoard;
-        internal bool IsBoard => Source == SelectorSource.Board || Source == SelectorSource.DeathrattleBoard || Source == SelectorSource.HandOrBoard || UsePlayTarget;
+        internal bool UsesCapturedCandidates => Source == SelectorSource.CapturedBoard || Source == SelectorSource.CapturedEntities;
+        internal bool IsBoard => Source == SelectorSource.Board || Source == SelectorSource.CapturedBoard || Source == SelectorSource.DeathrattleBoard || Source == SelectorSource.HandOrBoard || UsePlayTarget;
         public bool ExcludeEarlierPicks { get; }
         public bool ApplyTargetingRules { get; }
         public EmptySelectorAction IfEmpty { get; }
@@ -53,11 +54,11 @@ namespace SabberStoneCore.Model.Effects
 
         internal static bool Matches(Game game, Controller controller, EffectFrame frame, SelectorSpec spec, int id)
         {
+            if (spec.UsesCapturedCandidates && !frame.CapturedCandidateIds.Contains(id)) return false;
             if (!game.IdEntityDic.TryGetValue(id, out var entity)) return false;
             if (spec.Source == SelectorSource.Hand || spec.Source == SelectorSource.CapturedEntities ||
                 spec.Source == SelectorSource.HandOrBoard && entity.Zone == controller.HandZone)
             {
-                if (spec.Source == SelectorSource.CapturedEntities && !frame.CapturedCandidateIds.Contains(id)) return false;
                 if (entity.Controller != controller || entity.Zone != controller.HandZone) return false;
             }
             else

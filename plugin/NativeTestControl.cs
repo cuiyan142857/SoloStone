@@ -21,6 +21,10 @@ internal sealed partial class NativeTestControl
 #endif
     private string CaptureRoot => Reports + @"\control";
     private const int TradeKeyword = 1720;
+    // Semantic act classes beyond plain plays: act sets the client's selected option, sub-option, target and position and
+    // calls SendOption, the packet the native targeting and Choose One UI send at their end. Flip off to refuse them again.
+    internal const bool TargetedBattlecryQualified = true;
+    internal const bool ChooseOneQualified = true;
     private static NativeTestControl current;
     private readonly OfflineLaunchContext launch;
     private readonly ManualLogSource log;
@@ -46,6 +50,7 @@ internal sealed partial class NativeTestControl
     private int[] expectedHeld;
     private bool inSubmission, observingSend, engineAccepted;
     private long sends, packets, mutations;
+    private JsonNode lastAcceptedOption;
     private int stableFrames, choiceBoundaryFrames, mulliganFrames, choiceReadyFrames, endTurnFrames;
     private string choiceReadyIdentity, submittedChoiceRevision, endTurnIdentity;
     private string mulliganIdentity, choiceEngineRevision;
@@ -195,9 +200,13 @@ internal sealed partial class NativeTestControl
         }
         if (active != null)
         {
-            active.Phase = active.Phase == "fault" || active.Sends != 0 || active.Detail.ContainsKey("nativeInvocationStarted") ? "fault" : "rejected";
-            active.Detail["error"] = reason + "; reconcile action-status before retry";
-            if (active.Phase == "fault") LatchFault(reason);
+            // An action that already settled stays settled: a restart after it (a new token) leaves nothing unknown to fault.
+            if (active.Phase != "settled")
+            {
+                active.Phase = active.Phase == "fault" || active.Sends != 0 || active.Detail.ContainsKey("nativeInvocationStarted") ? "fault" : "rejected";
+                active.Detail["error"] = reason + "; reconcile action-status before retry";
+                if (active.Phase == "fault") LatchFault(reason);
+            }
             active = null; owner = null; inSubmission = false;
         }
     }
@@ -411,7 +420,7 @@ internal sealed partial class NativeTestControl
         catch (Exception error)
         {
             string readError = "Snapshot failed: " + error.GetType().Name + ": " + error.Message;
-            var view = new View { MatchId = LocalLadder.MatchId, Revision = "snapshot-fault" };
+            var view = new View { MatchId = ClientBridge.TestControlMatchId, Revision = "snapshot-fault" };
             view.Blockers.Add(readError); view.ActionBlockers.Add(readError);
             view.State["readError"] = readError;
             view.State["readErrorTrace"] = error.ToString();
@@ -424,7 +433,7 @@ internal sealed partial class NativeTestControl
     {
         var reply = new JsonNode {
             { "v", 1 }, { "runId", launch.RunId }, { "snapshotId", launch.SnapshotId },
-            { "matchId", LocalLadder.MatchId }, { "frame", Time.frameCount }, { "id", request.Id }, { "phase", phase }
+            { "matchId", ClientBridge.TestControlMatchId }, { "frame", Time.frameCount }, { "id", request.Id }, { "phase", phase }
         };
         if (data != null) reply.Add("data", Clone(data));
         if (error != null) reply.Add("error", error);
@@ -493,6 +502,7 @@ internal sealed partial class NativeTestControl
                         request.Has("after") ? request.Integer("after") : 0, request.Has("limit") ? request.Integer("limit") : 100))); return;
                     case "board-trace-start": connection.Reply(Reply(request, "settled", StartBoardTrace(request.Integer("frames")))); return;
                     case "board-trace-read": connection.Reply(Reply(request, "settled", ReadBoardTrace())); return;
+                    case "board-props": AssertMainThread(); connection.Reply(Reply(request, "settled", NativeBoardCorners.ReadProps(Board.Get()))); return;
                     case "screenshot": HandleCapture(envelope); return;
                     case "locate": connection.Reply(Reply(request, "settled", Locate(request))); return;
                     case "card-raw-text": AssertMainThread(); connection.Reply(Reply(request, "settled", ClientBridge.RawCardTextProbe(request.Text("cardId")))); return;
@@ -501,6 +511,7 @@ internal sealed partial class NativeTestControl
                     case "entity": connection.Reply(Reply(request, "settled", ClientBridge.TestControlEntities(request.Text("matchId"), request.EntityIds("entityIds")))); return;
                     case "ui": case "wait-ui": QueueUi(envelope); return;
                     case "state":
+                        if (view.Gameplay) view.State["boardCorners"] = NativeBoardCorners.ReadSummary(Board.Get());
                         view.State["grindTier"] = LocalLadder.Profile?.GrindTier.Id;
                         view.State["npcDifficulty"] = DifficultyState(SampleUi());
                         view.State["playMode"] = LocalLadder.Profile == null ? null : LocalLadder.Profile.PrefersCasual ? "casual" : "ranked";
@@ -529,6 +540,7 @@ internal sealed partial class NativeTestControl
                         };
                         view.State["idle"] = stableFrames >= 2 && active == null && fault == null;
                         view.State["canAct"] = view.CanAct; view.State["frozen"] = fault != null; view.State["fault"] = fault;
+                        view.State["lastAcceptedOption"] = lastAcceptedOption;
                         view.State["sends"] = sends; view.State["injectedPackets"] = packets; view.State["engineMutations"] = mutations;
                         connection.Reply(Reply(request, "settled", view.State)); return;
                     case "options": RequireMatch(request, view); connection.Reply(Reply(request, "settled", Options(view))); return;
@@ -556,6 +568,9 @@ internal sealed partial class NativeTestControl
             if (request.Command == "squelch" || request.Command == "unsquelch" || request.Command == "emote" || request.Command == "npc-emote" || request.Command == "npc-concede"
                 || request.Command == "human-defeat" || request.Command == "premium-unlock-prepare" || request.Command == "achievement-prime" || request.Command == "turn-timer-debug" || request.Command == "spell-stall-arm" || request.Command == "cancel-target")
             { HandlePresence(envelope, view); return; }
+#if !SOLOSTONE_RELEASE
+            if (request.Command == "sandbox-stage") { HandleSandboxStage(envelope, view); return; }
+#endif
             // Lookup before busy/stale checks: a retry must return prior status even after the board changed.
             var prior = ledger.Find(request.Id);
             if (prior != null)
@@ -739,6 +754,46 @@ internal sealed partial class NativeTestControl
         }
         OperationReply(envelope.Connection, request, operation);
     }
+#if !SOLOSTONE_RELEASE
+    // The in-match card sandbox (`sandbox-stage`, lab builds only): one ledger-tracked mutation that rebuilds the live match
+    // in place around the staged scenario (ClientBridge.SandboxStageForTest -> NativeMatch.SandboxStage). Settles when the
+    // fresh game's RESET_GAME snapshot and options are out; the caller follows with `state`/`wait-until-idle` as for any turn.
+    private void HandleSandboxStage(ControlEnvelope envelope, View view)
+    {
+        AssertMainThread();
+        var request = envelope.Request;
+        var operation = ledger.Accept(request, out bool added);
+        if (!added) { OperationReply(envelope.Connection, request, operation); return; }
+        if (FaultBlocks(request, view)) Reject(operation, "Mutations frozen: " + fault);
+        else if (ControlBusy().Any(blocker => blocker != "fault")) Reject(operation, "Another mutation unresolved");
+        else if (press != null) Reject(operation, "UI press unresolved: " + press.Operation.Request.Id);
+        else if ((DateTime.UtcNow - request.ReceivedUtc).TotalSeconds > 10) Reject(operation, "Expired before execution");
+        else if (!Enabled(out string enabledToken) || token != enabledToken)
+        { Reject(operation, "Control flag changed"); Stop("Control flag changed"); }
+        else
+        {
+            try
+            {
+                RequireMatch(request, view);
+                if (GameState.Get() == null || SceneMgr.Get()?.GetMode() != SceneMgr.Mode.GAMEPLAY || LocalLadder.Screen != "Playing")
+                    throw new InvalidOperationException("No active isolated native match");
+                if (view.Terminal) throw new InvalidOperationException("The match is already over");
+                if (!view.CanAct) throw new InvalidOperationException("Sandbox stage needs a settled player turn");
+            }
+            catch (Exception error) { Reject(operation, error.GetBaseException().Message); }
+            if (!operation.Finished)
+            {
+                operation.Detail["inputKind"] = "sandbox-stage"; operation.Detail["runId"] = launch.RunId;
+                operation.Detail["matchId"] = view.MatchId;
+                request.DispatchSandboxStage(operation, ClientBridge.SandboxStageForTest, () => {
+                    mutations++;
+                    ResetSampling();
+                }, reason => Freeze(reason, view.MatchId));
+            }
+        }
+        OperationReply(envelope.Connection, request, operation);
+    }
+#endif
     // #66 live test: what the real queue would draw next on this save (QueueForecast), read-only. picks[0] is the real next match.
     private static JsonNode NpcQueue(string mode, int count)
     {
@@ -844,16 +899,16 @@ internal sealed partial class NativeTestControl
             if (blocker != null || !view.EndTurnReady) throw new InvalidOperationException("End-turn button blocked: " + (blocker ?? view.State["endTurnBlocker"] ?? "endTurnSettling"));
         }
         PlayerTask task = ClientBridge.ValidateTestControlOption(options.ID, index, target, sub, position);
-        // shortcut: advanced semantic classes need separate Windows qualification before enabling.
-        // Trade (untargeted, keyword 1720) is qualified; choose-one and targeted battlecries are not.
+        // Advanced semantic classes are enabled once qualified live: Trade (untargeted, keyword 1720), Choose One and
+        // targeted Battlecries (the constants above); other power keywords stay refused.
 #if STANDARD_PROOF || ENGINE_SOURCE
         bool trade = (int)option.Main.PowerKeyword == TradeKeyword && target == 0 && sub == -1 && position == 0
             && task.PlayerTaskType == PlayerTaskType.TRADE_CARD;
 #else
         const bool trade = false;
 #endif
-        if (sub != -1 || ((int)option.Main.PowerKeyword != 0 && !trade)
-            || (target != 0 && task is PlayCardTask play && play.Source is SabberStoneCore.Model.Entities.Minion))
+        if ((sub != -1 && !ChooseOneQualified) || ((int)option.Main.PowerKeyword != 0 && !trade)
+            || (!TargetedBattlecryQualified && target != 0 && task is PlayCardTask play && play.Source is SabberStoneCore.Model.Entities.Minion))
             throw new InvalidOperationException("Unqualified semantic action class (choose-one/targeted battlecry)");
         expectedSend = "option"; expectedOptions = options.ID; expectedIndex = index;
         expectedTarget = target; expectedSub = sub; expectedPosition = position;
@@ -1092,6 +1147,16 @@ internal sealed partial class NativeTestControl
         current.observingSend = false;
         if (attributed && current.active != null) { current.engineAccepted = true; current.active.Detail["engineAccepted"] = true; }
     }
+    internal static void RecordAcceptedOption(string matchId, int id, int index, int target, int sub)
+    {
+        var self = current;
+        if (self?.transport == null) return;
+        AssertMainThread();
+        self.lastAcceptedOption = new JsonNode {
+            { "matchId", matchId }, { "send", self.sends }, { "optionsId", id },
+            { "index", index }, { "target", target }, { "sub", sub }
+        };
+    }
     internal static void SendFailed(Exception error) { if (current != null) { current.observingSend = false; if (current.active != null) current.Freeze("Engine send failed: " + error.Message); } }
     internal static void SendRejected(TurnExpiredException error)
     {
@@ -1107,9 +1172,9 @@ internal sealed partial class NativeTestControl
         self.mulliganReleasePending = false;
         self.ResetSampling();
     }
-    private void LatchFault(string reason)
+    private void LatchFault(string reason, string matchId = null)
     {
-        if (fault == null) faultMatchId = active?.Request.Text("matchId")
+        if (fault == null) faultMatchId = matchId ?? active?.Request.Text("matchId")
             ?? (LocalLadder.Screen == "Playing" ? LocalLadder.MatchId : null);
         fault = reason;
     }
@@ -1164,9 +1229,9 @@ internal sealed partial class NativeTestControl
         try { var front = GameState.Get(); front?.SetSelectedOptionTarget(0); front?.SetSelectedOptionPosition(0); }
         catch (Exception error) { log.LogWarning("TEST_CONTROL drag selection reset: " + error.GetBaseException().Message); }
     }
-    private void Freeze(string reason)
+    private void Freeze(string reason, string matchId = null)
     {
-        AssertMainThread(); LatchFault(reason);
+        AssertMainThread(); LatchFault(reason, matchId);
         if (active != null)
         {
             active.Phase = "fault"; active.Detail["error"] = reason;
@@ -1765,22 +1830,24 @@ internal sealed partial class NativeTestControl
     // Read-only hover aim: the plugin never moves the cursor; Input-Client.ps1 does, so native hover code runs unchanged.
     private static JsonNode Locate(ControlRequest request)
     {
-        TestControlProtocol.RequireIdentity(request.Text("matchId"), LocalLadder.MatchId, 0, 0);
+        TestControlProtocol.RequireIdentity(request.Text("matchId"), ClientBridge.TestControlMatchId, 0, 0);
         var front = GameState.Get(); var scene = SceneMgr.Get();
         if (front == null || scene == null || scene.GetMode() != SceneMgr.Mode.GAMEPLAY) throw new InvalidOperationException("No native gameplay scene");
         int id = request.Integer("entityId", 1);
         var entity = front.GetEntity(id);
         if (entity == null) throw new InvalidOperationException("Unknown entity");
-        // Hidden cards stay hidden: only the board and the friendly hand are aimable.
         int zone = entity.GetTag(GAME_TAG.ZONE);
-        if (zone != 1 && !(zone == 3 && entity.GetControllerId() == front.GetFriendlySidePlayer()?.GetPlayerId()))
-            throw new InvalidOperationException("Entity not in play or friendly hand");
+        // The open Choose One panel can render options outside both normal aimable zones.
+        bool subOption = front.IsInSubOptionMode() && front.GetOptionsPacket()?.List.Any(row =>
+            row.Subs?.Any(sub => sub.ID == id) == true) == true;
+        if (!subOption && zone != 1 && !(zone == 3 && entity.GetControllerId() == front.GetFriendlySidePlayer()?.GetPlayerId()))
+            throw new InvalidOperationException("Entity not in play, friendly hand or open Choose One panel");
         var card = entity.GetCard(); var actor = card?.GetActor();
         if (card == null || actor == null || !card.gameObject.activeInHierarchy || !actor.gameObject.activeInHierarchy)
             throw new InvalidOperationException("Entity has no visible actor");
         if (!TweenIdle(card.gameObject) || !TweenIdle(actor.gameObject)) throw new InvalidOperationException("Entity moving");
         var result = new JsonNode { { "entityId", id }, { "cardId", entity.GetCardId() }, { "zone", zone } };
-        if (zone == 3)
+        if (zone == 3 && !subOption)
         {
             // The client picks a hand card through its stand-in collider (InputManager.HandleLeftMouseDown), which stays where the layout put it
             // while the hovered card itself is lifted and enlarged: aim at the stand-in, never at the actor, and say what the cursor is on now.
@@ -1814,7 +1881,7 @@ internal sealed partial class NativeTestControl
     // big card's (hover with `hslive hover`, then read this).
     private static JsonNode CardText(ControlRequest request)
     {
-        TestControlProtocol.RequireIdentity(request.Text("matchId"), LocalLadder.MatchId, 0, 0);
+        TestControlProtocol.RequireIdentity(request.Text("matchId"), ClientBridge.TestControlMatchId, 0, 0);
         var front = GameState.Get(); var scene = SceneMgr.Get();
         if (front == null || scene == null || scene.GetMode() != SceneMgr.Mode.GAMEPLAY) throw new InvalidOperationException("No native gameplay scene");
         int id = request.Integer("entityId", 1);
@@ -2076,6 +2143,9 @@ internal sealed partial class NativeTestControl
                 { "state", game.State.ToString() }, { "step", game.Step.ToString() }, { "turn", game.Turn },
                 { "currentPlayerId", game.CurrentPlayer?.PlayerId ?? 0 }, { "firstPlayer", match.FirstPlayer }, { "seed", match.Seed },
                 { "botNodes", match.BotNodes }, { "botMilliseconds", match.BotMilliseconds }, { "botFallbacks", match.BotFallbacks },
+#if ENGINE_SOURCE
+                { "scriptedNpcPlaysRemaining", match.DebugScenario?.ScriptedNpcPlaysRemaining ?? 0 },
+#endif
                 { "human", EnginePlayer(match, game.Player1, true) }, { "opponent", EnginePlayer(match, game.Player2, false) }
             };
             var coin = game.Player1.HandZone.FirstOrDefault(card => card.Id == match.CosmeticCoinEntityId);
@@ -2166,8 +2236,15 @@ internal sealed partial class NativeTestControl
             { "heldEntityId", pressRecord.HeldEntity } };
         view.State["concedeStallRecovery"] = NativeConcedeStallRecovery.LastRecovery;
         var scenarioOutcome = DebugScenario.LastOutcome;
+        try { view.State["run"] = NativeRunModes.TestView(); }
+        catch (Exception error) { view.State["run"] = new JsonNode { { "error", error.GetType().Name + ": " + error.Message } }; }
         view.State["debugScenario"] = scenarioOutcome == null ? null : new JsonNode {
             { "status", scenarioOutcome.Status }, { "detail", scenarioOutcome.Detail }, { "runId", scenarioOutcome.RunId } };
+#if !SOLOSTONE_RELEASE && ENGINE_SOURCE
+        if (!string.IsNullOrEmpty(view.MatchId) && match?.SandboxLaunchId != null)
+            view.State["sandboxLaunch"] = new JsonNode {
+                { "matchId", view.MatchId }, { "runId", match.SandboxLaunchRunId }, { "launchId", match.SandboxLaunchId } };
+#endif
         view.State["unresolvedLocalChange"] = zone?.HasUnresolvedLocalChange() ?? false;
         return view;
     }
@@ -2189,14 +2266,50 @@ internal sealed partial class NativeTestControl
 #else
                 player.BoardZone
 #endif
-                .Select(card => (object)new JsonNode {
-                { "id", match.WireReturnId(card.Id) }, { "cardId", match.PresentationCardId(card.Id, card.Card.Id, player.PlayerId) }, { "position", card.ZonePosition + 1 }
-            })) }
+                .Select(card => (object)BoardCard(match, card, player, human))) }
         };
-        if (human) result.Add("hand", TestControlProtocol.List(player.HandZone.Select(card => (object)new JsonNode {
-            { "id", match.WireReturnId(card.Id) }, { "cardId", match.PresentationCardId(card.Id, card.Card.Id, player.PlayerId) }
-        })));
+        // Compact play view (test tools): names, costs, stats and keywords, so a tester needs no per-entity reads.
+        result.Add("heroName", player.Hero.Card.Name);
+        result.Add("heroPower", new JsonNode { { "id", match.WireReturnId(player.Hero.HeroPower.Id) }, { "name", player.Hero.HeroPower.Card.Name },
+            { "cost", player.Hero.HeroPower.Cost }, { "used", player.Hero.HeroPower.IsExhausted } });
+        if (player.Hero.Weapon != null)
+            result.Add("weapon", new JsonNode { { "id", match.WireReturnId(player.Hero.Weapon.Id) }, { "name", player.Hero.Weapon.Card.Name },
+                { "attack", player.Hero.Weapon.AttackDamage }, { "durability", player.Hero.Weapon.Durability } });
+        result.Add("heroAttack", player.Hero.AttackDamage);
+        result.Add("secretCount", player.SecretZone.Count(card => card.IsSecret));
+        if (human)
+        {
+            result.Add("secrets", TestControlProtocol.List(player.SecretZone.Where(card => card.IsSecret).Select(card => (object)card.Card.Name)));
+            result.Add("hand", TestControlProtocol.List(player.HandZone.Select(card => (object)new JsonNode {
+                { "id", match.WireReturnId(card.Id) }, { "cardId", match.PresentationCardId(card.Id, card.Card.Id, player.PlayerId) },
+                { "name", card.Card.Name }, { "cost", card.Cost }
+            })));
+        }
         return result;
+    }
+    private static JsonNode BoardCard(NativeMatch match, SabberStoneCore.Model.Entities.IPlayable card, SabberStoneCore.Model.Entities.Controller player, bool human)
+    {
+        var node = new JsonNode {
+            { "id", match.WireReturnId(card.Id) }, { "cardId", match.PresentationCardId(card.Id, card.Card.Id, player.PlayerId) },
+            { "position", card.ZonePosition + 1 }, { "name", card.Card.Name } };
+        if (card is SabberStoneCore.Model.Entities.Minion minion)
+        {
+            node.Add("attack", minion.AttackDamage); node.Add("health", minion.Health);
+            var keywords = new List<object>();
+            if (minion.HasTaunt) keywords.Add("taunt");
+            if (minion.HasDivineShield) keywords.Add("shield");
+            if (minion.HasStealth) keywords.Add("stealth");
+            if (minion.IsFrozen) keywords.Add("frozen");
+            if (minion.HasWindfury) keywords.Add("windfury");
+            if (minion.Poisonous) keywords.Add("poisonous");
+            if (minion.HasLifeSteal) keywords.Add("lifesteal");
+#if ENGINE_SOURCE || STANDARD_PROOF
+            if (minion.IsDormant) keywords.Add("dormant");
+#endif
+            if (human && minion.CanAttack) keywords.Add("ready");
+            if (keywords.Count != 0) node.Add("keywords", TestControlProtocol.List(keywords));
+        }
+        return node;
     }
     private static JsonNode ClientPlayer(GameState front, Player player)
     {
@@ -2337,6 +2450,11 @@ internal sealed partial class NativeTestControl
             { "entities", TestControlProtocol.List((choices?.Entities ?? new List<int>()).Cast<object>()) },
             { "unchoosableEntities", TestControlProtocol.List((choices?.UnchoosableEntities ?? new List<int>()).Cast<object>()) },
             { "selected", TestControlProtocol.List((front?.GetChosenEntities() ?? new List<Entity>()).Select(entity => (object)entity.GetEntityId())) },
+            // Test tools: what each choice is, so a tester picks by name without reading entities one by one.
+            { "cards", TestControlProtocol.List((choices?.Entities ?? new List<int>()).Select(id => {
+                var entity = front?.GetEntity(id);
+                return (object)new JsonNode { { "id", id }, { "cardId", entity?.GetCardId() }, { "name", entity?.GetName() } };
+            })) },
             { "handTargets", TestControlProtocol.List((choices?.Entities ?? new List<int>()).Select(id => {
                 var row = new JsonNode { { "entityId", id }, { "clickable", false } };
                 try { var point = NativeGameplayDrag.ChoicePoint(id); row["clickable"] = true;
@@ -2373,19 +2491,21 @@ internal sealed partial class NativeTestControl
                     {
                         var positions = new JsonList();
                         int keyword = (int)(sub?.PowerKeyword ?? 0);
-                        bool enabled = subIndex == -1 && (keyword == 0 || keyword == TradeKeyword);
+                        bool enabled = (subIndex == -1 || ChooseOneQualified) && (keyword == 0 || keyword == TradeKeyword);
                         for (int position = 0; position <= 7; position++)
                             try
                             {
                                 ValidateClientOption(packet, index, target, subIndex);
                                 PlayerTask task = ClientBridge.ValidateTestControlOption(packet.ID, index, target, subIndex, position);
-                                if (target != 0 && task is PlayCardTask play && play.Source is SabberStoneCore.Model.Entities.Minion) enabled = false;
+                                if (!TargetedBattlecryQualified && target != 0 && task is PlayCardTask play && play.Source is SabberStoneCore.Model.Entities.Minion) enabled = false;
                                 positions.Add(position);
                             }
                             catch (Exception error) when (error is InvalidOperationException || error is ArgumentException) { }
                         if (positions.Count > 0) legal.Add(new JsonNode { { "target", target }, { "positions", positions }, { "semanticEnabled", enabled } });
                     }
+                    var subEntity = subIndex >= 0 ? GameState.Get()?.GetEntity(sub?.ID ?? 0) : null;
                     return new JsonNode { { "sub", subIndex }, { "source", sub?.ID ?? 0 }, { "keyword", (int)(sub?.PowerKeyword ?? 0) },
+                        { "name", subEntity?.GetName() },
                         { "error", sub?.PlayErrorInfo?.PlayError.ToString() }, { "errorParam", sub?.PlayErrorInfo?.PlayErrorParam },
                         { "targets", targets }, { "permitted", legal }, { "positionProvenance", "NativeMatch.ValidateOption" } };
                 }
@@ -2523,7 +2643,7 @@ internal static class TestControlCrafting
         var acquired = profile.Acquired;
         bool craftingMode = CraftingManager.GetIsInCraftingMode();
         var crafting = CraftingManager.IsInitialized ? CraftingManager.Get() : null;
-        string shownCardId = craftingMode && crafting != null && crafting.GetShownCardInfo(out var shownCard, out _)
+        string shownCardId = craftingMode && crafting != null && crafting.ShownCard(out var shownCard, out _)
             ? shownCard.GetCardId() : null;
         var owned = ledger?.OwnedCounts();
         var ids = requestedIds.Length != 0 ? requestedIds : (owned ?? profile.Collection)
@@ -2536,7 +2656,7 @@ internal static class TestControlCrafting
             NetCache.CardValue nativePrice = null;
             // Without the local ledger hook, retail price lookup may depend on unloaded client data.
             if (ledger != null && NativeUIProbe.Active)
-                nativePrice = CraftingManager.GetCardValue(id, TAG_PREMIUM.NORMAL, out _);
+                nativePrice = NativeClientApi.CraftPrice(id, TAG_PREMIUM.NORMAL);
             cards.Add(new JsonNode {
                 { "cardId", id }, { "ledgerCount", owned == null ? (int?)null : owned.TryGetValue(id, out int ownedCount) ? ownedCount : 0 },
                 { "acquired", acquired.TryGetValue(id, out int count) ? count : 0 },

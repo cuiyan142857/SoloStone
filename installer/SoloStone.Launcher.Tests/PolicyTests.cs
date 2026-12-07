@@ -9,7 +9,8 @@ static partial class Program
     static ClientFacts FactsOf(string version,Dictionary<string,string> files) => new ClientFacts { Folder="/x", Version=version, Files=new Dictionary<string,string>(files) };
     static Dictionary<string,string> Hashed(char c) => ClientFacts.PinnedFiles.ToDictionary(p=>p,_=>new string(c,64));
     static string FindReferenceDll() {
-        for(var dir=new DirectoryInfo(AppContext.BaseDirectory);dir!=null;dir=dir.Parent) {
+        string root=Environment.GetEnvironmentVariable("SOLOSTONE_ROOT");
+        for(var dir=new DirectoryInfo(root??AppContext.BaseDirectory);dir!=null;dir=dir.Parent) {
             string candidate=Path.Combine(dir.FullName,"references","game","Assembly-CSharp.dll");
             if(File.Exists(candidate)) return candidate;
         }
@@ -44,77 +45,98 @@ static partial class Program
         else {
             string managed=Path.GetDirectoryName(real), client=Path.Combine(temp,"cv-real","Hearthstone_Data","Managed");
             Directory.CreateDirectory(client); File.Copy(real,Path.Combine(client,"Assembly-CSharp.dll"));
-            Check(ClientVersion.Read(Path.Combine(temp,"cv-real"))=="37.0.0","real client DLL reads 37.0.0");
-            Check(Hashes.FileHash(Path.Combine(client,"Assembly-CSharp.dll"))==TestedClient.Compiled().Files[ClientVersion.AssemblyPath],"reference DLL is the tested client's");
+            var spec=TestedClient.Compiled();
+            string version=ClientVersion.Read(Path.Combine(temp,"cv-real"));
+            string hash=Hashes.FileHash(Path.Combine(client,"Assembly-CSharp.dll"));
+            Check(new[]{spec}.Concat(spec.AlsoTested).Any(pin=>pin.Version==version && pin.Files[ClientVersion.AssemblyPath]==hash),"reference DLL matches a qualified version and hash");
             File.Delete(Path.Combine(client,"Assembly-CSharp.dll"));
         }
     }
     static void ClientPolicyTests(string temp) {
         ClientVersionTests(temp);
         var tested=TestedClient.Compiled();
-        Check(tested.Version=="37.0.0" && tested.Build=="254477" && tested.Files.Count==4 && tested.Files.Keys.All(ClientFacts.PinnedFiles.Contains),"embedded tested client");
+        Check(tested.Version=="37.2.0" && tested.Build=="258741" && tested.Files.Count==4 && tested.Files.Keys.All(ClientFacts.PinnedFiles.Contains),"embedded tested client");
+        var previous=tested.AlsoTested.Single();
+        var staged=ClientPolicy.Decide(FactsOf(previous.Version,previous.Files),tested,null,null,BindingResult.Passed,null);
+        Check(previous.Version=="37.0.0" && Verdict.FromJson(staged.ToJson()).Kind==VerdictKind.Allow && staged.Exact,"staged 0.6.0 allows the exact older copy offline");
+        var badBinding=ClientPolicy.Decide(FactsOf(previous.Version,previous.Files),tested,null,null,BindingResult.Failed("missing signature"),null);
+        Check(badBinding.Kind==VerdictKind.Block && Verdict.FromJson(badBinding.ToJson()).ClientMismatch,"a broken binding blocks even the older pinned copy");
+        var busy=ClientPolicy.Decide(FactsOf(previous.Version,previous.Files),tested,null,null,BindingResult.Failed("missing signature"),new[]{ClientPolicy.CopyRunning});
+        Check(busy.Kind==VerdictKind.Block && !busy.ClientMismatch && busy.RetryRunning,"running game takes precedence over binding mismatch");
+        string incomplete=Path.Combine(temp,"metadata-only-client");
+        var incompleteSpec=FakeClient(incomplete,previous.Version);
+        StripClient(Path.Combine(incomplete,"Hearthstone_Data","Managed","blizzard.bgsclient.dll"));
+        incompleteSpec.Files=ClientFacts.Read(incomplete).Files;
+        var missingMembers=new ReleaseBindingCheck().Check(incomplete);
+        Check(missingMembers.State==BindingState.Failed
+            && ClientPolicy.Decide(ClientFacts.Read(incomplete),incompleteSpec,null,null,missingMembers,null).Kind==VerdictKind.Block,
+            "release check refuses an exact version and hashes when required members are absent");
+        var unreadable=new ReleaseBindingCheck().Check(Path.Combine(temp,"absent-managed"));
+        var invalid= ClientPolicy.Decide(FactsOf(previous.Version,previous.Files),tested,null,null,unreadable,null);
+        Check(unreadable.State==BindingState.Unreadable && invalid.Kind==VerdictKind.Block && !invalid.ClientMismatch,
+            "an unreadable binding contract cannot offer a paired upgrade");
         var pins=tested.Files; var other=Hashed('B');
         Func<ClientFacts,IEnumerable<TestedClient>,IEnumerable<KnownBadClient>,BindingResult,string[],Verdict> decide=(f,t,k,b,s)=>ClientPolicy.Decide(f,tested,t,k,b,s);
         var none=BindingResult.Passed;
         Check(ClientPolicy.RunningGameFailure("C:\\copy\\Hearthstone.exe","C:\\copy\\Hearthstone.exe")==ClientPolicy.CopyRunning && ClientPolicy.RunningGameFailure("C:\\retail\\Hearthstone.exe","C:\\copy\\Hearthstone.exe")==ClientPolicy.GameRunning, "running game names match executable");
-        var retry=decide(FactsOf("37.0.0",pins),null,null,none,new[]{ClientPolicy.BattleRunning,ClientPolicy.GameRunning});
+        var retry=decide(FactsOf("37.2.0",pins),null,null,none,new[]{ClientPolicy.BattleRunning,ClientPolicy.GameRunning});
         Check(retry.RetryRunning && Texts.Headline(retry).Contains("Battle.net") && Texts.Headline(retry).Contains("Hearthstone"), "running processes block and retry");
         Check(decide(FactsOf("38.0.0",pins),null,null,none,new[]{ClientPolicy.GameRunning}).RetryRunning, "retry reveals client blockers after the game closes");
-        var mixed=decide(FactsOf("37.0.0",pins),null,null,none,new[]{ClientPolicy.BattleRunning,"Firewall"});
+        var mixed=decide(FactsOf("37.2.0",pins),null,null,none,new[]{ClientPolicy.BattleRunning,"Firewall"});
         Check(!mixed.RetryRunning && Texts.Headline(mixed).Contains("Battle.net") && Texts.Headline(mixed).Contains("Firewall"), "running and other safety failures are both visible");
-        Check(!decide(FactsOf("37.0.0",pins),null,null,none,new[]{"Firewall"}).RetryRunning, "other safety failures do not retry");
-        var v=decide(FactsOf("37.0.0",pins),null,null,none,null);
-        Check(v.Kind==VerdictKind.Allow && !v.Provisional && v.TestedVersion=="37.0.0" && v.FoundVersion=="37.0.0","exact tested version and hashes allow");
+        Check(!decide(FactsOf("37.2.0",pins),null,null,none,new[]{"Firewall"}).RetryRunning, "other safety failures do not retry");
+        var v=decide(FactsOf("37.2.0",pins),null,null,none,null);
+        Check(v.Kind==VerdictKind.Allow && !v.Provisional && v.TestedVersion=="37.2.0" && v.FoundVersion=="37.2.0","exact tested version and hashes allow");
         Check(v.Exact,"exactly tested is marked exact");
-        Check(v.Message.Contains("tested with this SoloStone: 37.0.0"),"tested version sentence on allow");
+        Check(v.Message.Contains("tested with this SoloStone: 37.2.0"),"tested version sentence on allow");
         // The owner's rule, 2026-11-06: patch runs silently, minor warns, major blocks.
-        v=decide(FactsOf("37.0.0",other),null,null,none,null); Check(v.Kind==VerdictKind.Allow && !v.Exact && v.Reasons.Length==0,"same version, other hashes run silently");
-        v=decide(FactsOf("37.0.2",other),null,null,none,null); Check(v.Kind==VerdictKind.Allow && !v.Exact && v.Reasons.Length==0 && v.Message.Contains("37.0.0") && v.Message.Contains("37.0.2"),"other patch runs silently, still naming both versions");
-        v=decide(FactsOf("37.0.2",pins),null,null,none,null); Check(v.Kind==VerdictKind.Allow && !v.Exact,"other patch with the tested hashes runs silently and is not exact");
+        v=decide(FactsOf("37.2.0",other),null,null,none,null); Check(v.Kind==VerdictKind.Allow && !v.Exact && v.Reasons.Length==0,"same version, other hashes run silently");
+        v=decide(FactsOf("37.2.2",other),null,null,none,null); Check(v.Kind==VerdictKind.Allow && !v.Exact && v.Reasons.Length==0 && v.Message.Contains("37.2.0") && v.Message.Contains("37.2.2"),"other patch runs silently, still naming both versions");
+        v=decide(FactsOf("37.2.2",pins),null,null,none,null); Check(v.Kind==VerdictKind.Allow && !v.Exact,"other patch with the tested hashes runs silently and is not exact");
         v=decide(FactsOf("37.4.0",other),null,null,none,null); Check(v.Kind==VerdictKind.Warning && v.Message.Contains("37.4.0"),"other minor warns");
         v=decide(FactsOf("37.1.0",pins),null,null,none,null); Check(v.Kind==VerdictKind.Warning,"other minor warns even with the tested hashes");
-        Check(ClientPolicy.SameMinor("37.0.0","37.0.9") && !ClientPolicy.SameMinor("37.0.0","37.1.0") && !ClientPolicy.SameMinor("37.0.0","3.70.0"),"same minor compares major and minor as numbers' text");
-        v=decide(FactsOf("36.6.0",other),null,null,none,null); Check(v.Kind==VerdictKind.Block && v.Message.Contains("37.0.0"),"older major blocks with the sentence");
+        Check(ClientPolicy.SameMinor("37.2.0","37.2.9") && !ClientPolicy.SameMinor("37.2.0","37.1.0") && !ClientPolicy.SameMinor("37.2.0","3.72.0"),"same minor compares major and minor as numbers' text");
+        v=decide(FactsOf("36.6.0",other),null,null,none,null); Check(v.Kind==VerdictKind.Block && v.Message.Contains("37.2.0"),"older major blocks with the sentence");
         v=decide(FactsOf("38.0.0",other),null,null,none,null); Check(v.Kind==VerdictKind.Block,"newer major blocks");
-        foreach(string junk in new string[]{null,"","37","37.0","37.0.0.1","v37.0.0","37.0.x"}) {
+        foreach(string junk in new string[]{null,"","37","37.2","37.2.0.1","v37.2.0","37.2.x"}) {
             v=decide(FactsOf(junk,other),null,null,none,null); Check(v.Kind==VerdictKind.Block && v.Message.Contains("unknown"),"unknown version blocks: "+junk);
         }
-        var missing=FactsOf("37.0.0",pins); missing.Files.Remove("UnityPlayer.dll"); missing.Missing.Add("UnityPlayer.dll");
+        var missing=FactsOf("37.2.0",pins); missing.Files.Remove("UnityPlayer.dll"); missing.Missing.Add("UnityPlayer.dll");
         Check(decide(missing,null,null,none,null).Kind==VerdictKind.Block,"incomplete client blocks");
         // Signed data: a tested minor runs silently, and exact means version and all hashes.
-        var signed=new[]{new TestedClient { Version="37.0.2", Files=other }};
-        v=decide(FactsOf("37.0.2",other),signed,null,none,null); Check(v.Kind==VerdictKind.Allow && v.Exact && v.TestedVersion=="37.0.2","signed tested list marks an exact match");
-        Check(!decide(FactsOf("37.0.2",Hashed('C')),signed,null,none,null).Exact,"exact needs all hashes");
-        Check(!decide(FactsOf("37.0.3",other),signed,null,none,null).Exact,"exact needs the version");
+        var signed=new[]{new TestedClient { Version="37.2.2", Files=other }};
+        v=decide(FactsOf("37.2.2",other),signed,null,none,null); Check(v.Kind==VerdictKind.Allow && v.Exact && v.TestedVersion=="37.2.2","signed tested list marks an exact match");
+        Check(!decide(FactsOf("37.2.2",Hashed('C')),signed,null,none,null).Exact,"exact needs all hashes");
+        Check(!decide(FactsOf("37.2.3",other),signed,null,none,null).Exact,"exact needs the version");
         var signedMinor=new[]{new TestedClient { Version="37.4.1", Files=other }};
         v=decide(FactsOf("37.4.0",Hashed('C')),signedMinor,null,none,null); Check(v.Kind==VerdictKind.Allow && !v.Exact,"a signed tested client's minor runs silently");
-        Check(decide(FactsOf("37.2.0",Hashed('C')),signedMinor,null,none,null).Kind==VerdictKind.Warning,"a minor nobody tested still warns");
+        Check(decide(FactsOf("37.3.0",Hashed('C')),signedMinor,null,none,null).Kind==VerdictKind.Warning,"a minor nobody tested still warns");
         var partial=new Dictionary<string,string>(other); partial.Remove(ClientFacts.PinnedFiles[0]);
-        Check(!decide(FactsOf("37.0.2",other),new[]{new TestedClient { Version="37.0.2", Files=partial }},null,none,null).Exact,"a partial hash entry is never exact");
+        Check(!decide(FactsOf("37.2.2",other),new[]{new TestedClient { Version="37.2.2", Files=partial }},null,none,null).Exact,"a partial hash entry is never exact");
         Check(decide(FactsOf("38.0.0",other),new[]{new TestedClient { Version="38.0.0", Files=other }},null,none,null).Kind==VerdictKind.Block,"signed data cannot lift a major block");
-        Check(decide(FactsOf("37.0.2",other),signed,null,none,new[]{"Firewall"}).Kind==VerdictKind.Block,"signed data cannot lift a safety block");
-        Check(decide(FactsOf("37.0.2",other),signed,null,BindingResult.Failed("gone"),null).Kind==VerdictKind.Block,"signed data cannot lift a binding block");
+        Check(decide(FactsOf("37.2.2",other),signed,null,none,new[]{"Firewall"}).Kind==VerdictKind.Block,"signed data cannot lift a safety block");
+        Check(decide(FactsOf("37.2.2",other),signed,null,BindingResult.Failed("gone"),null).Kind==VerdictKind.Block,"signed data cannot lift a binding block");
         Check(decide(FactsOf(null,other),new[]{new TestedClient { Version=null, Files=other }},null,none,null).Kind==VerdictKind.Block,"signed data cannot lift an unknown version");
-        Check(decide(FactsOf("37.0.0",other),new[]{new TestedClient { Version="38.1.0", Files=Hashed('D') }},null,none,null).TestedVersion=="37.0.0","other-major signed entry never becomes the tested version");
+        Check(decide(FactsOf("37.2.0",other),new[]{new TestedClient { Version="38.1.0", Files=Hashed('D') }},null,none,null).TestedVersion=="37.2.0","other-major signed entry never becomes the tested version");
         // Known bad: exact set only, never the compiled client.
         var bad=new[]{new KnownBadClient { Files=other }};
-        v=decide(FactsOf("37.0.2",other),null,bad,none,null); Check(v.Kind==VerdictKind.Block && v.Message.Contains("known-bad"),"exact known-bad set blocks");
-        Check(decide(FactsOf("37.0.2",other),signed,bad,none,null).Kind==VerdictKind.Block,"known bad beats a signed tested entry");
-        Check(decide(FactsOf("37.0.2",Hashed('C')),null,bad,none,null).Kind==VerdictKind.Allow,"different hash set not blocked");
-        Check(decide(FactsOf("37.0.2",other),null,new[]{new KnownBadClient { Files=partial }},none,null).Kind==VerdictKind.Allow,"subset never blocks: exact equality only");
+        v=decide(FactsOf("37.2.2",other),null,bad,none,null); Check(v.Kind==VerdictKind.Block && v.Message.Contains("known-bad"),"exact known-bad set blocks");
+        Check(decide(FactsOf("37.2.2",other),signed,bad,none,null).Kind==VerdictKind.Block,"known bad beats a signed tested entry");
+        Check(decide(FactsOf("37.2.2",Hashed('C')),null,bad,none,null).Kind==VerdictKind.Allow,"different hash set not blocked");
+        Check(decide(FactsOf("37.2.2",other),null,new[]{new KnownBadClient { Files=partial }},none,null).Kind==VerdictKind.Allow,"subset never blocks: exact equality only");
         var ownBad=new[]{new KnownBadClient { Files=pins }};
-        Check(decide(FactsOf("37.0.0",pins),null,ownBad,none,null).Kind==VerdictKind.Allow,"known-bad list can never block the compiled tested client");
+        Check(decide(FactsOf("37.2.0",pins),null,ownBad,none,null).Kind==VerdictKind.Allow,"known-bad list can never block the compiled tested client");
         // Binding and safety.
-        v=decide(FactsOf("37.0.0",pins),null,null,BindingResult.Failed("missing method"),null); Check(v.Kind==VerdictKind.Block && v.Message.Contains("missing method"),"binding failure blocks");
+        v=decide(FactsOf("37.2.0",pins),null,null,BindingResult.Failed("missing method"),null); Check(v.Kind==VerdictKind.Block && v.Message.Contains("missing method"),"binding failure blocks");
         v=decide(FactsOf("37.1.0",other),null,null,BindingResult.NotAvailable,null); Check(v.Kind==VerdictKind.Warning && v.Provisional && v.Message.Contains("game may still reject"),"no binding manifest marks the verdict provisional");
-        v=decide(FactsOf("37.0.2",other),null,null,BindingResult.Failed("gone"),null); Check(v.Kind==VerdictKind.Block,"a failed binding blocks a patch-only difference too");
-        v=decide(FactsOf("37.0.0",pins),null,null,BindingResult.NotAvailable,null); Check(v.Kind==VerdictKind.Allow && v.Provisional && !v.Message.Contains("game may still reject"),"provisional allow has no warning");
+        v=decide(FactsOf("37.2.2",other),null,null,BindingResult.Failed("gone"),null); Check(v.Kind==VerdictKind.Block,"a failed binding blocks a patch-only difference too");
+        v=decide(FactsOf("37.2.0",pins),null,null,BindingResult.NotAvailable,null); Check(v.Kind==VerdictKind.Allow && v.Provisional && !v.Message.Contains("game may still reject"),"provisional allow has no warning");
         Check(new NoBindingManifest().Check("/x").State==BindingState.NotAvailable,"only binding check today reports NotAvailable");
-        v=decide(FactsOf("37.0.0",pins),null,null,none,new[]{"Quit Battle.net"}); Check(v.Kind==VerdictKind.Block && v.Message.Contains("Quit Battle.net") && v.Message.Contains("37.0.0"),"safety failure blocks the tested client too");
+        v=decide(FactsOf("37.2.0",pins),null,null,none,new[]{"Quit Battle.net"}); Check(v.Kind==VerdictKind.Block && v.Message.Contains("Quit Battle.net") && v.Message.Contains("37.2.0"),"safety failure blocks the tested client too");
         // Staged launcher output.
         v=decide(FactsOf("37.1.2",other),null,null,BindingResult.NotAvailable,null);
-        var parsed=Verdict.FromJson(v.ToJson()); Check(parsed.Kind==VerdictKind.Warning && parsed.TestedVersion=="37.0.0" && parsed.FoundVersion=="37.1.2" && parsed.Provisional && !parsed.Exact,"verdict JSON round trip");
-        Check(Verdict.FromJson(decide(FactsOf("37.0.0",pins),null,null,none,null).ToJson()).Exact,"exact survives the round trip");
+        var parsed=Verdict.FromJson(v.ToJson()); Check(parsed.Kind==VerdictKind.Warning && parsed.TestedVersion=="37.2.0" && parsed.FoundVersion=="37.1.2" && parsed.Provisional && !parsed.Exact,"verdict JSON round trip");
+        Check(Verdict.FromJson(decide(FactsOf("37.2.0",pins),null,null,none,null).ToJson()).Exact,"exact survives the round trip");
         foreach(string junk in new[]{"","{","null","{\"verdict\":\"Maybe\"}","[1]"}) Check(Verdict.FromJson(junk).Kind==VerdictKind.Block,"unreadable staged output counts as Block");
         // Launch acceptance: explicit, backed up once per client and release.
         string root=Path.Combine(temp,"accept"); Directory.CreateDirectory(root);
@@ -125,14 +147,14 @@ static partial class Program
         Check(LaunchGate.Admit(root,warning,facts,"1.0.0",true,backup)=="warning" && backups==1,"first acceptance backs up saves");
         Check(LaunchGate.Admit(root,warning,facts,"1.0.0",true,backup)=="warning" && backups==1,"second launch does not back up again");
         LaunchGate.Admit(root,warning,facts,"1.1.0",true,backup); Check(backups==2,"new release is a new acceptance");
-        LaunchGate.Admit(root,warning,FactsOf("37.0.2",Hashed('C')),"1.1.0",true,backup); Check(backups==3,"new client hash is a new acceptance");
-        var allow=decide(FactsOf("37.0.0",pins),null,null,none,null);
-        Check(LaunchGate.Admit(root,allow,FactsOf("37.0.0",pins),"1.0.0",false,backup)=="allow" && backups==3,"exactly tested needs nothing");
+        LaunchGate.Admit(root,warning,FactsOf("37.2.2",Hashed('C')),"1.1.0",true,backup); Check(backups==3,"new client hash is a new acceptance");
+        var allow=decide(FactsOf("37.2.0",pins),null,null,none,null);
+        Check(LaunchGate.Admit(root,allow,FactsOf("37.2.0",pins),"1.0.0",false,backup)=="allow" && backups==3,"exactly tested needs nothing");
         // A silent patch difference: no question, but the same one backup before play. A later block in the plugin leaves saves as they were.
-        var patch=decide(FactsOf("37.0.5",Hashed('E')),null,null,none,null); var patchFacts=FactsOf("37.0.5",Hashed('E'));
+        var patch=decide(FactsOf("37.2.5",Hashed('E')),null,null,none,null); var patchFacts=FactsOf("37.2.5",Hashed('E'));
         Check(LaunchGate.Admit(root,patch,patchFacts,"1.0.0",false,backup)=="allow" && backups==4,"a silent patch difference backs up without asking");
         Check(LaunchGate.Admit(root,patch,patchFacts,"1.0.0",false,backup)=="allow" && backups==4,"once per client and release");
         RejectsBecause(()=>LaunchGate.Admit(root,decide(FactsOf("38.0.0",other),null,null,none,null),facts,"1.0.0",true,backup),"tested with","a block can never be accepted");
-        Check(LaunchGrant.Text("r","allow","37.0.0")=="schema=1\nrunId=r\nverdict=allow\nclientVersion=37.0.0\n","grant format");
+        Check(LaunchGrant.Text("r","allow","37.2.0")=="schema=1\nrunId=r\nverdict=allow\nclientVersion=37.2.0\n","grant format");
     }
 }

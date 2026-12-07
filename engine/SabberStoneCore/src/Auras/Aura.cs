@@ -114,7 +114,7 @@ namespace SabberStoneCore.Auras
 			Effects = prototype.Effects;
 			Condition = prototype.Condition;
 			RemoveTrigger = prototype.RemoveTrigger;
-			EnchantmentCard = prototype.EnchantmentCard;
+			EnchantmentCard = Loader.ClassicMatchCatalog.Resolve(owner.Game, prototype.EnchantmentCard);
 			Restless = prototype.Restless;
 			On = prototype.On;
 
@@ -140,7 +140,7 @@ namespace SabberStoneCore.Auras
 			// lazily written field leaks into every later snapshot/history definition that freezes it (det466).
 			var instance = new Aura(this, owner);
 			if (instance.Effects == null)
-				instance.Effects = EnchantmentCard.Power.Enchant.Effects;
+				instance.Effects = instance.EnchantmentCard.Power.Enchant.Effects;
 
 			AddToGame(owner, instance);
 
@@ -171,6 +171,14 @@ namespace SabberStoneCore.Auras
 
 			if (!cloning && !Restless)
 				instance.AuraUpdateInstructionsQueue.Enqueue(new AuraUpdateInstruction(Instruction.AddAll), 1);
+			else if (cloning && Game != null && Game != owner.Game
+				&& (Type == AuraType.HAND_AND_DECK || Type == AuraType.OP_HAND_AND_DECK))
+				foreach (var pending in AuraUpdateInstructionsQueue)
+				{
+					var source = pending.Src == null ? null : owner.Game.IdEntityDic[pending.Src.Id];
+					int priority = pending.Instruction == Instruction.RemoveAll ? 0 : pending.Instruction == Instruction.Add ? 2 : 1;
+					instance.AuraUpdateInstructionsQueue.Enqueue(new AuraUpdateInstruction(source, pending.Instruction), priority);
+				}
 
 			#region WIP: Correct History
 			//if (cloning || !owner.Game.History) return;
@@ -244,6 +252,8 @@ namespace SabberStoneCore.Auras
 			}
 
 			Util.PriorityQueue<AuraUpdateInstruction> queue = AuraUpdateInstructionsQueue;
+			bool held = Type == AuraType.HAND_AND_DECK || Type == AuraType.OP_HAND_AND_DECK;
+			List<IPlayable> movedFromHeldZone = null;
 
 			while (queue.Count != 0)
 			{
@@ -259,16 +269,34 @@ namespace SabberStoneCore.Auras
 						break;
 					case Instruction.Add:
 						if (!addAllProcessed)
-							Apply(inst.Src);
+						{
+							IPlayable added = held ? CurrentEntity(inst.Src) : inst.Src;
+							if (!held || InHeldAuraZone(added)) Apply(added);
+						}
 						break;
 					case Instruction.Remove:
-						DeApply(inst.Src);
+						IPlayable removed = held ? CurrentEntity(inst.Src) : inst.Src;
+						if (removed == null) break;
+						DeApply(removed);
+						if (held) (movedFromHeldZone ??= new List<IPlayable>()).Add(removed);
 						break;
 					default:
 						throw new ArgumentOutOfRangeException();
 				}
 			}
+
+			// AddAll may already have processed a card that moved from deck to hand. Restore its aura after removals.
+			if (movedFromHeldZone != null)
+				foreach (IPlayable queued in movedFromHeldZone)
+				{
+					IPlayable current = CurrentEntity(queued);
+					if (InHeldAuraZone(current)) Apply(current);
+				}
 		}
+
+		// Held transforms can replace the queued object while keeping its entity id.
+		private IPlayable CurrentEntity(IPlayable queued) =>
+			Game.IdEntityDic.TryGetValue(queued.Id, out IPlayable current) ? current : null;
 
 		/// <summary>
 		/// Removes this aura instance from the game.
@@ -295,6 +323,14 @@ namespace SabberStoneCore.Auras
 					break;
 				case AuraType.OP_HAND:
 					Owner.Controller.Opponent.HandZone.Auras.Remove(this);
+					break;
+				case AuraType.HAND_AND_DECK:
+					Owner.Controller.HandZone.Auras.Remove(this);
+					Owner.Controller.DeckZone.Auras.Remove(this);
+					break;
+				case AuraType.OP_HAND_AND_DECK:
+					Owner.Controller.Opponent.HandZone.Auras.Remove(this);
+					Owner.Controller.Opponent.DeckZone.Auras.Remove(this);
 					break;
 				case AuraType.HANDS:
 					Owner.Controller.HandZone.Auras.Remove(this);
@@ -368,6 +404,12 @@ namespace SabberStoneCore.Auras
 			AuraUpdateInstructionsQueue.Enqueue(new AuraUpdateInstruction(playable, Instruction.Remove), 1);
 		}
 
+		private bool InHeldAuraZone(IPlayable entity)
+		{
+			var controller = Type == AuraType.HAND_AND_DECK ? Owner.Controller : Owner.Controller.Opponent;
+			return entity != null && (entity.Zone == controller.HandZone || entity.Zone == controller.DeckZone);
+		}
+
 		private void UpdateInternal()
 		{
 			if (!On) return;
@@ -414,6 +456,14 @@ namespace SabberStoneCore.Auras
 					break;
 				case AuraType.OP_HAND:
 					Owner.Controller.Opponent.HandZone.ForEach(Apply);
+					break;
+				case AuraType.HAND_AND_DECK:
+					Owner.Controller.HandZone.ForEach(Apply);
+					Owner.Controller.DeckZone.ForEach(Apply);
+					break;
+				case AuraType.OP_HAND_AND_DECK:
+					Owner.Controller.Opponent.HandZone.ForEach(Apply);
+					Owner.Controller.Opponent.DeckZone.ForEach(Apply);
 					break;
 				case AuraType.HANDS:
 					Owner.Controller.HandZone.ForEach(Apply);
@@ -708,6 +758,14 @@ namespace SabberStoneCore.Auras
 					break;
 				case AuraType.OP_HAND:
 					owner.Controller.Opponent.HandZone.Auras.Add(aura);
+					break;
+				case AuraType.HAND_AND_DECK:
+					owner.Controller.HandZone.Auras.Add(aura);
+					owner.Controller.DeckZone.Auras.Add(aura);
+					break;
+				case AuraType.OP_HAND_AND_DECK:
+					owner.Controller.Opponent.HandZone.Auras.Add(aura);
+					owner.Controller.Opponent.DeckZone.Auras.Add(aura);
 					break;
 				case AuraType.HANDS:
 					owner.Controller.HandZone.Auras.Add(aura);

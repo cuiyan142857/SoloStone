@@ -3,7 +3,7 @@
 # SoloStone
 
 > [!WARNING]
-> **Alpha 0.4.0.** SoloStone is in early playtesting, so bugs and blockers can happen. Feedback is very welcome:
+> **Alpha 0.6.0.** SoloStone is in early playtesting, so bugs and blockers can happen. Feedback is very welcome:
 > if anything goes wrong, tell us on [Discord](https://discord.gg/e45QgKHmC2) or open an
 > [issue](https://github.com/KeyStarr/SoloStone/issues).
 
@@ -16,16 +16,16 @@
 SoloStone is an unofficial offline single-player mod for Hearthstone®. It requires your own legally obtained Hearthstone client. Not affiliated with, endorsed by, or sponsored by Blizzard Entertainment. Hearthstone is a trademark or registered trademark of Blizzard Entertainment, Inc.
 
 **Play Hearthstone offline, on your own PC, against computer opponents.** You get the game's own screens, ranked and
-casual matches, deck building, packs and progress, all kept on your machine.
+casual matches, deck building, packs and progress, and Dungeon Run, all kept on your machine.
 
-[Just want to play?](#just-want-to-play) · [How it works](#how-it-works) · [Contributing](#contributing) · [Build from source](docs/BUILDING.md) · [Run the tests](docs/TESTING.md) ([how testing works](docs/TESTING-GUIDE.md))
+[Just want to play?](#just-want-to-play) · [How it works](#how-it-works) · [Architecture decisions](docs/adr/README.md) · [Contributing](#contributing) · [Build from source](docs/BUILDING.md) · [Run the tests](docs/TESTING.md) ([how testing works](docs/TESTING-GUIDE.md))
 
 ## Just want to play?
 
 You need Windows 10 or 11 (64-bit), Hearthstone installed through Battle.net, and about 12.5 GB free.
 
 1. **Quit Battle.net**: right-click its icon in the tray, choose **Quit**. Do this every time before you play.
-2. Download **`SoloStone-Setup-0.4.0.exe`** from the [latest release](https://github.com/KeyStarr/SoloStone/releases/latest).
+2. Download **`SoloStone-Setup-0.6.0.exe`** from the [latest release](https://github.com/KeyStarr/SoloStone/releases/latest).
 3. Run it. Windows shows a blue **"Windows protected your PC"** page, because the installer has no paid code-signing
    certificate. Click **More info**, then **Run anyway**.
 4. Follow the five setup steps. When Windows asks for permission (for the firewall rules), click **Yes**.
@@ -33,12 +33,22 @@ You need Windows 10 or 11 (64-bit), Hearthstone installed through Battle.net, an
 
 Something went wrong? Tell us on [Discord](https://discord.gg/e45QgKHmC2). The full guide is in [INSTALL.md](docs/INSTALL.md).
 
+**On Linux?** The game runs under Wine, started by a native Linux launcher that cuts the copy off from the network.
+Download **`SoloStone-linux-<version>.tar.gz`** and follow [LINUX.md](docs/LINUX.md).
+
 ## What it is
 
 - **A mod for a separate copy of your game.** SoloStone copies the Hearthstone you already have, adds its own files
   to the copy and blocks the copy from the internet. Your normal Hearthstone folder is only read.
 - **A local game with computer opponents.** Opponents have their own decks, skill levels and personalities. You climb
   a local ladder, build decks, open packs and earn rewards by playing.
+- **Dungeon Run.** The Kobolds & Catacombs roguelike, under **Modes**: pick a class, beat eight bosses, take loot and
+  treasures between fights, one loss ends the run. Bosses, loot and treasures follow the
+  [Hearthstone Wiki](https://hearthstone.wiki.gg/wiki/Dungeon_Run). Zephrys the Great can appear in the Mage, Priest and
+  Warlock "Unique" loot bundles. A win crowns the class, and wins with all nine classes earn the Candle King card
+  back. End-of-run rewards depend on bosses defeated. Runs that defeat at least one boss earn gold and dust, with
+  card packs starting at four bosses. Boss fights earn Hero XP and XP for your equipped pet, with more XP in later rounds.
+  Dungeon Run grants no ladder progress.
 - **One fixed card set.** The first release plays the Standard format as it stood just before the *Reign of the Black
   Empire* expansion (the "Violet Hold meta" in the files). It does not follow later balance changes.
 
@@ -102,9 +112,11 @@ app and your account are never touched.
 ## What to expect
 
 - **This is an alpha.** It has rough edges and has been tested on few machines.
-- **The installer supports Windows**, tested with Hearthstone client 37.0.0.254477. An experimental
-  [macOS command-line preview](docs/MACOS.md) can be built from source. Steam Deck and Linux are not supported yet.
-- **Windows asks for permission once**, to add the firewall rules.
+- **Windows first**, tested with Hearthstone clients 37.2.0.258741 and 37.0.0.254477. Linux works through Wine. It is new, and we tested
+  it on one machine: see [LINUX.md](docs/LINUX.md). An experimental [macOS command-line preview](docs/MACOS.md)
+  can be built from source. Steam Deck is not supported yet.
+- **Windows asks for permission** to add the firewall rules: once for a typical install. A copy with unusually
+  many programs needs one prompt per batch, each adding its share of the rules.
 - **Hearthstone updates:**
 
   | Your client changes by | SoloStone |
@@ -113,7 +125,7 @@ app and your account are never touched.
   | a medium update | shows a warning you can click through |
   | a new major version | waits for a matching SoloStone release; copies already installed keep working |
 
-- **Updates to SoloStone** come only through the launcher, before the game starts, and are checked against a
+- **Windows updates to SoloStone** come only through the launcher, before the game starts, and are checked against a
   signature. You can turn them off. [INSTALL.md](docs/INSTALL.md) lists exactly what connects.
 - **Card text** comes from SoloStone's own file, in English, so it can differ from your updated client or the live game.
 
@@ -151,7 +163,7 @@ Chat: [Discord](https://discord.gg/e45QgKHmC2)
 |---|---|
 | `engine/` | The rules engine: a modified SabberStone (AGPL) with the newer card mechanics |
 | `plugin/` | The plugin that runs inside the game: game messages, screens, opponents, saves |
-| `installer/` | The setup and the launcher (`SoloStone.exe`), with its tests |
+| `installer/` | The setup and the launcher (`SoloStone.exe`), the Linux launcher (`SoloStone.Linux`), with their tests |
 | `tests/` | The public test suites and the one command that runs them ([TESTING.md](docs/TESTING.md)) |
 | `sim/HsSim/` | The headless simulator behind the golden-game and random-game tests |
 | `research/` | Two small files of proof decks that the tests and the simulator use |

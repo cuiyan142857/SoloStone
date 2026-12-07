@@ -465,6 +465,7 @@ namespace SabberStoneCore.CardSets
 					new IncludeTask(EntityType.SOURCE),
 					new FuncPlayablesTask(p =>
 					{
+						// untouchable-ok: Physical edges control selection; the selected slots are checked below.
 						BoardZone board = p[0].Controller.Opponent.BoardZone;
 						if (board.HasLocations)
 						{
@@ -1326,13 +1327,8 @@ namespace SabberStoneCore.CardSets
 			// --------------------------------------------------------
 			cards.Add("LOOT_187", new CardDef(new Dictionary<PlayReq, int>() {{PlayReq.REQ_FRIENDLY_MINION_DIED_THIS_GAME,0}}, new Power
 			{
-				PowerTask = ComplexTask.Create(
-					new IncludeTask(EntityType.GRAVEYARD),
-					new FilterStackTask(SelfCondition.IsDeathrattleMinion, SelfCondition.IsTagValue(GameTag.TO_BE_DESTROYED, 1)),
-					new RandomTask(2, EntityType.STACK),
-					new CopyTask(EntityType.STACK, Zone.PLAY, addToStack: true),
-					new AddEnchantmentTask("LOOT_187e", EntityType.STACK))
-			}));
+				PowerTask = ComplexTask.SummonFriendlyDeathrattles(twilight: true)
+			}) { Configure = card => card.ConsumesHistory = true });
 
 			// ----------------------------------------- SPELL - PRIEST
 			// [LOOT_278] Unidentified Elixir - COST:3
@@ -1387,7 +1383,7 @@ namespace SabberStoneCore.CardSets
 					TriggerActivation = TriggerActivation.HAND,
 					SingleTask = ComplexTask.ProgressSpellStoneUpdate("LOOT_507t")
 				}
-			}));
+			}) { Configure = card => card.ConsumesHistory = true });
 
 			// ---------------------------------------- WEAPON - PRIEST
 			// [LOOT_209] Dragon Soul - COST:3
@@ -1402,7 +1398,9 @@ namespace SabberStoneCore.CardSets
 			cards.Add("LOOT_209", new CardDef(new Power
 			{
 				Trigger = new MultiTrigger(
-					new Trigger(TriggerType.CAST_SPELL)
+					// AFTER_CAST: the 5/5 Dragon appears after the third spell resolves, so it cannot be
+					// buffed by that spell's own effect (#362).
+					new Trigger(TriggerType.AFTER_CAST)
 					{
 						TriggerSource = TriggerSource.FRIENDLY,
 						SingleTask = ComplexTask.Create(
@@ -1412,9 +1410,9 @@ namespace SabberStoneCore.CardSets
 							new SetGameTagNumberTask(GameTag.CUSTOM_KEYWORD_EFFECT, EntityType.SOURCE),
 							new NumberConditionTask(3, RelaSign.EQ),
 							new FlagTask(true, ComplexTask.Create(
-								new SummonTask("LOOT_209t"),
 								new SetGameTagTask(GameTag.TAG_SCRIPT_DATA_NUM_1, 0, EntityType.SOURCE),
-								new SetGameTagTask(GameTag.CUSTOM_KEYWORD_EFFECT, 0, EntityType.SOURCE))))
+								new SetGameTagTask(GameTag.CUSTOM_KEYWORD_EFFECT, 0, EntityType.SOURCE),
+								new SummonTask("LOOT_209t"))))
 					},
 					new Trigger(TriggerType.TURN_END)
 					{
@@ -1544,7 +1542,7 @@ namespace SabberStoneCore.CardSets
 					TriggerActivation = TriggerActivation.HAND,
 					SingleTask = ComplexTask.ProgressSpellStoneUpdate("LOOT_507t2")
 				}
-			}));
+			}) { Configure = card => card.ConsumesHistory = true });
 
 			// ----------------------------------------- SPELL - PRIEST
 			// [LOOT_507t2] Greater Diamond Spellstone (*) - COST:7
@@ -1555,7 +1553,7 @@ namespace SabberStoneCore.CardSets
 			cards.Add("LOOT_507t2", new CardDef(new Power
 			{
 				PowerTask = SpecificTask.DiamondSpellstone(4)
-			}));
+			}) { Configure = card => card.ConsumesHistory = true });
 
 		}
 
@@ -1668,7 +1666,8 @@ namespace SabberStoneCore.CardSets
 				Trigger = new Trigger(TriggerType.DEATH)
 				{
 					TriggerSource = TriggerSource.MINIONS,
-					SingleTask = ComplexTask.Secret(
+					OrderDeathByPlay = true,
+					SingleTask = ComplexTask.SecretWithHandSpace(
 						new ReturnHandTask(EntityType.TARGET),
 						new AddEnchantmentTask("LOOT_204e", EntityType.TARGET))
 				}
@@ -1798,14 +1797,14 @@ namespace SabberStoneCore.CardSets
 			// GameTag:
 			// - TOPDECK = 1
 			// --------------------------------------------------------
+			var spiderAmbush = ComplexTask.Create(
+				new ConditionTask(EntityType.SOURCE, SelfCondition.IsNotBoardFull),
+				new FlagTask(true, new SummonTask("LOOT_026t")),
+				new DrawTask());
 			cards.Add("LOOT_026e", new CardDef(new Power
 			{
-				PowerTask = ComplexTask.Create(
-					new SummonTask("LOOT_026t"),
-					new DrawTask()),
-				TopdeckTask = ComplexTask.Create(
-					new SummonTask("LOOT_026t"),
-					new DrawTask())
+				PowerTask = spiderAmbush,
+				TopdeckTask = spiderAmbush
 			}));
 
 			// ------------------------------------------ SPELL - ROGUE
@@ -1917,16 +1916,9 @@ namespace SabberStoneCore.CardSets
 			cards.Add("LOOT_518", new CardDef(new Power
 			{
 				PowerTask = ComplexTask.Create(
-					new ConditionTask(EntityType.SOURCE, new SelfCondition(p =>
-					{
-						BoardZone board = p.Controller.BoardZone;
-						if (board.Count < 5) return false;
-						string[] ids = board.Select(x => x.Card.Id).OrderBy(x => x).ToArray();
-						if (!ids.Contains("NEW1_009")) return false;
-						int index = Array.IndexOf(ids, "CS2_050");
-						if (index < 0) return false;
-						return ids[index + 2] == "CS2_052";
-					})),
+					new ConditionTask(EntityType.SOURCE, new SelfCondition(p => p.Controller.BoardZone.CountExceptUntouchables >= 5
+						&& new[] { "CS2_050", "CS2_051", "CS2_052", "NEW1_009" }
+							.All(id => p.Controller.BoardZone.AnyInteractable(m => m.Card.Id == id)))),
 					new FlagTask(true, new SummonTask("NEW1_010")))
 			}));
 
@@ -2659,14 +2651,7 @@ namespace SabberStoneCore.CardSets
 			// GameTag:
 			// - DURABILITY = 2
 			// --------------------------------------------------------
-			cards.Add("LOOT_044", new CardDef(new Power
-			{
-				// TODO Bladed Gauntlet_LOOT_044
-				//Aura = new AdaptiveEffect(GameTag.ATK, EffectOperator.SET, p => p.Controller.Hero.Armor)
-				Aura = new MultiAura(
-					new AdaptiveEffect(GameTag.ATK, EffectOperator.SET, p => p.Controller.Hero.Armor),
-					new Aura(AuraType.HERO, new Effect(GameTag.CANNOT_ATTACK_HEROES, EffectOperator.SET, 1)))
-			}));
+			cards.Add("LOOT_044", new CardDef { Configure = Client.Sets.BladedGauntlet.Configure });
 
 			// --------------------------------------- WEAPON - WARRIOR
 			// [LOOT_380] Woecleaver - COST:8 [ATK:3/HP:0]
@@ -3513,16 +3498,21 @@ namespace SabberStoneCore.CardSets
 			// --------------------------------------------------------
 			cards.Add("LOOT_539", new CardDef(new Power
 			{
-				// TODO [LOOT_539] Spiteful Summoner && Test: Spiteful Summoner_LOOT_539
-				// TODO Generic.RevealCardBlock
-				// only functional part of the card is implemented for now
+				// #383: the selected spell is revealed to both seats through the shared reveal helper (Spire Security's shape):
+				// a REVEAL_CARD block with Show/Hide, the spell staying in the deck and other deck cards staying hidden.
 				PowerTask = ComplexTask.Create(
 					new IncludeTask(EntityType.DECK),
 					new FilterStackTask(SelfCondition.IsSpell),
 					new RandomTask(1, EntityType.STACK),
-					new GetGameTagTask(GameTag.COST, EntityType.STACK),
-					new RandomMinionNumberTask(GameTag.COST),
-					new SummonTask())
+					new CustomTask((g, c, s, t, stack) => {
+						if (stack?.Playables != null && stack.Playables.Count > 0)
+							SabberStoneCore.Actions.Generic.RevealCardBlock((IPlayable)s, stack.Playables[0]);
+					}),
+					new ConditionTask(EntityType.SOURCE, SelfCondition.IsNotBoardFull),
+					new FlagTask(true, ComplexTask.Create(
+						new GetGameTagTask(GameTag.COST, EntityType.STACK),
+						new RandomMinionNumberTask(GameTag.COST),
+						new SummonTask())))
 			}));
 
 			// --------------------------------------- MINION - NEUTRAL

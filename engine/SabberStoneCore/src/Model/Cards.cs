@@ -235,7 +235,9 @@ namespace SabberStoneCore.Model
 		/// </summary>
 		public static bool IsFormatLegal(Card card, FormatType formatType) =>
 			card != null && card.Collectible && card.Implemented && !card.Id.StartsWith("HERO", StringComparison.Ordinal) &&
-			(formatType == FormatType.FT_WILD || formatType == FormatType.FT_STANDARD && StandardSets.Contains(card.Set));
+			(ClassicMatchCatalog.Contains(card.Id)
+				? formatType == FormatType.FT_CLASSIC && card.Set == CardSet.VANILLA
+				: formatType == FormatType.FT_WILD || formatType == FormatType.FT_STANDARD && StandardSets.Contains(card.Set));
 
 		/// <summary>
 		/// Returns the default hero class card.

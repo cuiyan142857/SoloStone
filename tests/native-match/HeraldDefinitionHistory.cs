@@ -172,6 +172,14 @@ internal static partial class Program
         Check(silenced.AttackDamage == silenced.Card.ATK && Defined(quiet, silenced.Id, GameTag.ATK, silenced.Card.ATK * 2, silenced.Card.ATK) == silenced.Card.ATK
             && Defined(quiet, silenced.Id, GameTag.HEALTH, silenced.Card.Health * 2, silenced.Card.Health) == silenced.Card.Health,
             "a silenced upgraded Soldier gets its printed definition back (ChangeDef)");
+        // #275: the client builds "Deal {0} damage" from TAG_SCRIPT_DATA_NUM_1 and has no silenced-text suppression, so the
+        // silenced Soldier's counter must return to its printed card on the wire, not read "Deal 0 damage".
+        Check(silenced[GameTag.TAG_SCRIPT_DATA_NUM_1] == silenced.Card[GameTag.TAG_SCRIPT_DATA_NUM_1],
+            "#275 the silenced Soldier's text counter is the printed magnitude");
+        Check(quiet.Any(row => row.HasTagChange && !row.TagChange.ChangeDef && row.TagChange.Entity == silenced.Id
+            && row.TagChange.Tag == (int)GameTag.TAG_SCRIPT_DATA_NUM_1
+            && row.TagChange.Value == silenced.Card[GameTag.TAG_SCRIPT_DATA_NUM_1]),
+            "#275 the wire sends the silenced Soldier's printed text counter (never 0)");
         // A transformed Soldier drops the Soldier's text variant with its card.
         var changed = soldiers[1];
         before = capture.HistorySnapshots().Count();

@@ -64,7 +64,7 @@ internal static partial class PoweredUpGlowTests
             foreach (var row in new[] { ("CS2_182", true), ("CS2_182", false), ("CS2_179", false) })
             {
                 var slot = new CollectionDeckSlot { CardID = row.Item1, Owned = row.Item2 };
-                slot.SetCount(1, TAG_PREMIUM.NORMAL); deck.GetSlots().Add(slot);
+                slot.SetSlotCount(1, TAG_PREMIUM.NORMAL); deck.GetSlots().Add(slot);
             }
             // Loading already preserves all copies; projection must retain the ownership split.
             NativeUIProbe.ProjectMissingDraftCards(deck, saved);

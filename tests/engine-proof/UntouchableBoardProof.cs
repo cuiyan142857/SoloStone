@@ -1,4 +1,5 @@
 using SabberStoneCore.Enums;
+using SabberStoneCore.Conditions;
 using SabberStoneCore.Model;
 using SabberStoneCore.Model.Entities;
 using static Core2026Proof;
@@ -47,6 +48,39 @@ internal static class UntouchableBoardProof
     {
         var failures = new List<string>();
 
+        Parts(failures, "shared conditions", () => {
+            var g = QuestLifecycleProof.Fixture(); var owner = g.CurrentPlayer;
+            var source = Add(owner, "CS2_182");
+            Asleep(owner, "BOT_066"); Portal(owner.Opponent); Sleeper(owner.Opponent);
+            Verify(!SelfCondition.IsControllingRace(Race.DRAGON).Eval(source), "sleeping dual-type Dragon is skipped");
+            Verify(SelfCondition.IsZoneCount(Zone.PLAY, 0).Eval(source), "own board excludes dormant minions");
+            Verify(SelfCondition.IsOpZoneCount(Zone.PLAY, 0).Eval(source)
+                && SelfCondition.IsOpBoardCount(0).Eval(source), "opponent board excludes sleepers and permanents");
+            Verify(SelfCondition.IsZoneCount(Zone.HAND, owner.HandZone.Count).Eval(source)
+                && SelfCondition.IsOpZoneCount(Zone.DECK, owner.Opponent.DeckZone.Count).Eval(source),
+                "non-board zone counts stay raw");
+            Summon(owner, "BOT_066"); Summon(owner.Opponent, "CS2_182");
+            Verify(SelfCondition.IsControllingRace(Race.DRAGON).Eval(source)
+                && SelfCondition.IsZoneCount(Zone.PLAY, 1).Eval(source)
+                && SelfCondition.IsOpZoneCount(Zone.PLAY, 1).Eval(source)
+                && SelfCondition.IsOpBoardCount(1).Eval(source), "shared conditions see active minions");
+        });
+
+        Parts(failures, "HasOp with only Dormant minions", () => {
+            var game = QuestLifecycleProof.Fixture();
+            var owner = game.CurrentPlayer;
+            var source = Add(owner, "CS2_182");
+            var sleeper = Sleeper(owner.Opponent);
+            sleeper[GameTag.ATK] = 8;
+            owner.Opponent.Hero[GameTag.ATK] = 3;
+            Verify(SelfCondition.HasOp(GameTag.ATK, 2, RelaSign.GEQ).Eval(source)
+                && SelfCondition.HasOp(GameTag.ATK, 4, RelaSign.LEQ).Eval(source),
+                "HasOp checks the hero even with no interactable minions");
+            Verify(!SelfCondition.HasOp(GameTag.ATK, 8, RelaSign.GEQ).Eval(source)
+                && !SelfCondition.HasOp(GameTag.ATK, 2, RelaSign.LEQ).Eval(source),
+                "HasOp skips the Dormant minion and rejects a hero outside the range");
+        });
+
         // "Costs (1) less for each enemy minion": 3 ordinary minions, a permanent and a sleeper cost 3, not 5.
         foreach (var (id, baseCost) in new[] { ("BE_733", 8), ("TIME_715", 5) })
             Parts(failures, id + " per-minion cost", () => {
@@ -67,6 +101,15 @@ internal static class UntouchableBoardProof
             Verify(s.IsImmune, "Survivalist stays Immune beside a permanent and sleepers");
             Summon(p, "CS2_182"); g.DeathProcessingAndAuraUpdate();
             Verify(!s.IsImmune, "an ordinary minion ends the Immunity");
+        });
+
+        Parts(failures, "Reliquary Seeker", () => {
+            var g = QuestLifecycleProof.Fixture(); var p = g.Player1;
+            for (int i = 0; i < 5; i++) Summon(p, "CS2_182");
+            Sleeper(p);
+            var seeker = (Minion)Play(g, p, "LOE_116");
+            Verify(p.BoardZone.IsFull && seeker.AttackDamage == 1 && seeker.Health == 1,
+                "Reliquary Seeker does not count the Dormant sixth minion");
         });
 
         // "Costs (2) if there are no minions on the battlefield".
@@ -178,6 +221,28 @@ internal static class UntouchableBoardProof
             g2.DeathProcessingAndAuraUpdate();
             Verify(a2[GameTag.RUSH] == 1 && b2[GameTag.IMMUNE_WHILE_ATTACKING] > 0, "control: with nothing Untouchable the plain ends get Rush and Immune while attacking");
         });
+
+        Parts(failures, "Four Horsemen", () => {
+            var g = QuestLifecycleProof.Fixture(); var p = g.CurrentPlayer;
+            Play(g, p, "ICC_829");
+            Summon(p, "ICC_829t2"); Summon(p, "ICC_829t2");
+            Summon(p, "ICC_829t4"); Summon(p, "ICC_829t5");
+            Verify(g.State != State.COMPLETE, "duplicate Nazgrim does not replace Trollbane");
+            Summon(p, "ICC_829t3");
+            Verify(g.State == State.COMPLETE && p.PlayState == PlayState.WON,
+                "all four Horsemen defeat the opponent even with an extra Nazgrim");
+        });
+
+        foreach (var (fourthTotem, dormant, expected) in new[] { ("CS2_050", false, false),
+            ("CS2_051", true, false), ("CS2_051", false, true) })
+            Parts(failures, "Windshear Stormcaller", () => {
+                var g = QuestLifecycleProof.Fixture(); var p = g.CurrentPlayer;
+                Summon(p, "CS2_050"); Summon(p, "CS2_052"); Summon(p, "NEW1_009");
+                if (dormant) Asleep(p, fourthTotem); else Summon(p, fourthTotem);
+                var stormcaller = Play(g, p, "LOOT_518");
+                Verify(stormcaller.Zone == p.BoardZone && p.BoardZone.AnyInteractable(m => m.Card.Id == "NEW1_010") == expected,
+                    $"Stormcaller summons Al'Akir only with four distinct interactable basic Totems ({fourthTotem}, dormant {dormant})");
+            });
 
         // The helper itself: board order is kept, Untouchable minions are left out, occupancy still counts them.
         Parts(failures, "BoardZone.Interactable", () => {

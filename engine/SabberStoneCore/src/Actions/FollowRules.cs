@@ -12,8 +12,9 @@ namespace SabberStoneCore.Actions
 {
     public static class FollowRules
     {
-        public static bool IsGrant(Enchantment actor) => actor.Card.Id == "CAP_002e"
-            || actor.Card.Id == "CAP_101e" || actor.Card.Id == "CAP_402e" || actor.Card.Id == "CAP_802e1";
+        public static bool IsGrant(Enchantment actor) => IsGrantCard(actor.Card.Id);
+
+        public static bool IsGrantCard(string id) => id is "CAP_002e" or "CAP_101e" or "CAP_402e" or "CAP_802e1";
 
         internal static void HandExit(IPlayable bearer, bool trade = false)
         {

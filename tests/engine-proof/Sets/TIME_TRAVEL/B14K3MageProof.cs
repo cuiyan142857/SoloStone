@@ -17,7 +17,7 @@ internal static class B14K3TIMETRAVELProof
 {
     internal static void CardsProof() => StandardSetsProof.Case("TIME_859", Unpinned_Anomalize);
     // auto-cast/anomalize-{partial-summon-boundary,stat-permutation,zero-health-avoidance}.yaml;
-    // C wiki permutation + E Dormant observation, owner-approved finite health-first uniform fallback.
+    // Finite health-first uniform fallback among interactable recipients.
     private static void Unpinned_Anomalize(Game g, Controller p, string id)
     {
         CheckPoolBuckets(g, id, 2);
@@ -65,25 +65,19 @@ internal static class B14K3TIMETRAVELProof
             });
         }
         Core2026Proof.Check(outcomes.Count >= 3, "different seeds do not always select first assignment");
-        bool dormantContributed = false;
-        // No native Dormant one-drop is admitted on this head; external sleep exercises the same recipient boundary.
-        foreach (int seed in new[] { 1, 2, 3 })
-        Pool(g, new[] { "EDR_209", "CS3_007" }, () => {
-            ParkBoard(p); g.SetRandomSeed(seed);
-            void Sleep(IEntity entity)
-            {
-                if (entity is Minion m && m.Card.Id == "CS3_007") DormantRules.Make(m, 2, "TIME_046e", p.Hero);
-            }
-            g.TriggerManager.AfterSummonTrigger += Sleep;
-            try { Play(g, p, id); }
-            finally { g.TriggerManager.AfterSummonTrigger -= Sleep; }
-            var dormant = p.BoardZone.Single(m => m.Card.Id == "CS3_007"); var active = p.BoardZone.Single(m => m.Card.Id == "EDR_209");
-            dormantContributed |= new[] { active.AttackDamage, active.BaseHealth }.Any(v => v == 2 || v == 3);
-            Core2026Proof.Check(dormant.IsDormant && dormant.AttackDamage == 3 && dormant.BaseHealth == 2
-                && dormant.AppliedEnchantments.All(e => e.Card.Id != "TIME_859e")
-                && new[] { active.AttackDamage, active.BaseHealth }.All(v => new[] { 2, 3, 5, 8 }.Contains(v)), "Dormant sampled but unchanged");
+        Pool(g, new[] { "EDR_453", "EDR_469" }, () => {
+            ParkBoard(p);
+            Play(g, p, id);
+            var drake = p.BoardZone.Single(m => m.Card.Id == "EDR_453");
+            var sprite = p.BoardZone.Single(m => m.Card.Id == "EDR_469");
+            Core2026Proof.Check(drake.AttackDamage == 7 && drake.BaseHealth == 12,
+                "Briarspawn Drake scrambles only its own 12/7 while Slumbering Sprite is Dormant");
+            Core2026Proof.Check(sprite.IsDormant && sprite.AppliedEnchantments.All(e => e.Card.Id != "TIME_859e"),
+                "Dormant Sprite receives no stat enchantment");
+            p.UsedMana = 0;
+            Core2026Proof.Check(g.Process(HeroPowerTask.Any(p)) && !sprite.IsDormant && sprite.AttackDamage == 3 && sprite.BaseHealth == 3,
+                "Slumbering Sprite wakes with its original 3/3");
         });
-        Core2026Proof.Check(dormantContributed, "Dormant values must actually reach the active participant across seeded assignments");
         Pool(g, new[] { "EDR_209", "CATA_210" }, () => {
             ParkBoard(p); Play(g, p, id);
             var generated = p.BoardZone.ToArray();

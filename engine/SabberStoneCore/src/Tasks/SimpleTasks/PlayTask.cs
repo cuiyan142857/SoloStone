@@ -57,6 +57,10 @@ namespace SabberStoneCore.Tasks.SimpleTasks
 		public override TaskState Process(in Game game, in Controller controller, in IEntity source,
 			in IPlayable target,
 			in TaskStack stack = null)
+            => ProcessWithMode(game, controller, source, target, stack, null);
+
+        internal TaskState ProcessWithMode(Game game, Controller controller, IEntity source, IPlayable target,
+            TaskStack stack, int? chosenMode)
 		{
 			switch (_playType)
 			{
@@ -72,8 +76,8 @@ namespace SabberStoneCore.Tasks.SimpleTasks
 						if (!HeraldRules.CanAutoCast(spell)) continue;
 						if (!ImbueRules.CanAutoCast(spell)) continue;
 
-                        int mode = game.SpellCompletion?.SourceId == spell.Id ? game.SpellCompletion.ChooseOne : 0;
-                        bool randomMode = (_randTarget || _targetType == EntityType.TARGET)
+                        int mode = chosenMode ?? (game.SpellCompletion?.SourceId == spell.Id ? game.SpellCompletion.ChooseOne : 0);
+                        bool randomMode = !chosenMode.HasValue && (_randTarget || _targetType == EntityType.TARGET)
                             && spell.ChooseOne && !Generic.UsesChooseBoth(spell, c);
                         if (randomMode)
                         {

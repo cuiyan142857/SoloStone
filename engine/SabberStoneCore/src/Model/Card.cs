@@ -356,6 +356,10 @@ namespace SabberStoneCore.Model
 						PlayAvailabilityPredicate +=
 							TargetingPredicates.ReqFriendlyMinionOfRaceDiedThisTurn((Race) requirement.Value);
 						break;
+					case PlayReq.REQ_FRIENDLY_MINIONS_OF_RACE_DIED_THIS_GAME:
+						PlayAvailabilityPredicate +=
+							TargetingPredicates.ReqFriendlyMinionsOfRaceDiedThisGame((Race) requirement.Value);
+						break;
 					case PlayReq.REQ_MUST_PLAY_OTHER_CARD_FIRST:
 						PlayAvailabilityPredicate += (c, card) => false;
 						break;
@@ -414,6 +418,12 @@ namespace SabberStoneCore.Model
         internal void SetPrintedCharge(bool charge)
         { Charge = charge; if (charge) Tags[GameTag.CHARGE] = 1; else Tags.Remove(GameTag.CHARGE); }
 
+        internal void SetPrintedSpellPower(int amount)
+        { SpellPower = amount; Tags[GameTag.SPELLPOWER] = amount; }
+
+        internal void SetPrintedCantAttack()
+        { CantAttack = true; Tags[GameTag.CANT_ATTACK] = 1; }
+
         internal void SetPrintedLifesteal(bool lifesteal)
         { LifeSteal = lifesteal; if (lifesteal) Tags[GameTag.LIFESTEAL] = 1; else Tags.Remove(GameTag.LIFESTEAL); }
 
@@ -451,6 +461,9 @@ namespace SabberStoneCore.Model
 			PlayAvailabilityPredicate = original.PlayAvailabilityPredicate;
 			MustHaveTargetToPlay = original.MustHaveTargetToPlay;
 			TargetingType = original.TargetingType;
+			// A behaviour copy is the same card body (Watfin's mutated offers, reprints): its Dormant definition
+			// travels with it, or a copied Dormant minion would enter play active (#328).
+			Dormant = original.Dormant;
 		}
 
 		internal void SetPlayRequirements(Dictionary<PlayReq, int> playReqs)
@@ -565,6 +578,10 @@ namespace SabberStoneCore.Model
 				case PlayReq.REQ_FRIENDLY_MINION_OF_RACE_DIED_THIS_TURN:
 					PlayAvailabilityPredicate +=
 						TargetingPredicates.ReqFriendlyMinionOfRaceDiedThisTurn((Race) requirement.Value);
+					break;
+				case PlayReq.REQ_FRIENDLY_MINIONS_OF_RACE_DIED_THIS_GAME:
+					PlayAvailabilityPredicate +=
+						TargetingPredicates.ReqFriendlyMinionsOfRaceDiedThisGame((Race) requirement.Value);
 					break;
 				case PlayReq.REQ_MUST_PLAY_OTHER_CARD_FIRST:
 					PlayAvailabilityPredicate += (c, card) => false;
@@ -1278,6 +1295,7 @@ namespace SabberStoneCore.Model
 		{
 			// TODO: Use placeholders
 			Card potion = firstCard.Clone();
+			potion.ConsumesHistory = firstCard.ConsumesHistory || secondCard.ConsumesHistory || thirdCard.ConsumesHistory;
 
 			potion.Text = secondCard.Text + "\n" + thirdCard.Text;
 

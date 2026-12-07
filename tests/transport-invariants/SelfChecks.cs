@@ -375,7 +375,7 @@ internal static class SelfChecks
                 "native race invariant must pass");
         }
         Races(minion, Race.MECHANICAL, 2542);
-        using (var file = File.OpenRead("data/carddb/37.0.0.254477/cards.json.gz"))
+        using (var file = File.OpenRead(ClientTestInputs.CardDatabase))
         using (var gzip = new System.IO.Compression.GZipStream(file, System.IO.Compression.CompressionMode.Decompress))
         using (var doc = System.Text.Json.JsonDocument.Parse(gzip))
         {

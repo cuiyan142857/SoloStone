@@ -1,13 +1,13 @@
 {
   "schema": 1,
-  "seq": 4,
+  "seq": 6,
   "latest": {
-    "version": "0.3.0",
-    "saveSchema": 15,
+    "version": "0.5.0",
+    "saveSchema": 18,
     "asset": {
-      "name": "SoloStone-0.3.0.zip",
-      "size": 15499656,
-      "sha256": "0e13941f74008ec7c87c7bddf9514e1c5477da98dd2c0a90754e258dd261a1e4"
+      "name": "SoloStone-0.5.0.zip",
+      "size": 15723328,
+      "sha256": "9a3e56d9c6700440abd30053d1102719db1fd7f4ba38ac6067a98c178a95ab15"
     }
   },
   "testedClients": [

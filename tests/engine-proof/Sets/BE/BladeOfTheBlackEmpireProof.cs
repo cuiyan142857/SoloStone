@@ -1,3 +1,4 @@
+using SabberStoneCore.Actions;
 using SabberStoneCore.EffectSystem;
 using SabberStoneCore.Enums;
 using SabberStoneCore.Model;
@@ -10,8 +11,14 @@ internal static class BladeOfTheBlackEmpireProof
     internal static void Run() => StandardSetsProof.Case("BE_227", Unpinned_BladeOfTheBlackEmpire);
     private static void Unpinned_BladeOfTheBlackEmpire(Game g, Controller p, string id)
     {
-        var blade = Play(g, p, id); End(g);
-        Core2026Proof.Check(p.Hero.Fatigue == 1 && p.Hero.Health == 29 && p.Opponent.Hero.Fatigue == 0, "no Shadow: owner takes first fatigue despite nonempty deck");
+        var blade = Play(g, p, id);
+        var shadow = Entity.FromCard(p, Cards.FromId("CORE_RLK_087"), zone: p.DeckZone);
+        Generic.AddEnchantmentBlock(g, Cards.FromId("BE_143t2e"), blade, shadow);
+        Generic.Draw(p, shadow);
+        Core2026Proof.Check(g.HistoryFacts.Query.Casts().Any(f => f.EntityId == shadow.Id && f.CasterKind == HistoryCastKind.Drawn
+            && f.Outcome == HistoryCastOutcome.Completed), "Amitut-enchanted Shadow spell resolves on draw");
+        End(g);
+        Core2026Proof.Check(p.Hero.Fatigue == 1 && p.Hero.Health == 29 && p.Opponent.Hero.Fatigue == 0, "drawn Shadow leaves the first fatigue on its owner");
         End(g); // Opponent turn does not trigger.
         Core2026Proof.Check(p.Hero.Fatigue == 1, "no trigger at opponent end");
         Play(g, p, "CS2_023"); // Arcane, not Shadow.

@@ -32,7 +32,7 @@ namespace SabberStoneCore.Tasks.SimpleTasks
             }
             var candidates = Spec == null || Spec.Source == SelectorSource.Hand
                 ? controller.HandZone.Select(p => p.Id)
-                : Spec.Source == SelectorSource.CapturedEntities ? frame.CapturedCandidateIds
+                : Spec.UsesCapturedCandidates ? frame.CapturedCandidateIds
                 : new[] { controller, controller.Opponent }.SelectMany(c =>
                     c.BoardZone.Select(m => m.Id).Concat(Spec.IncludeHeroes ? new[] { c.Hero.Id } : Array.Empty<int>())).OrderBy(id => id);
             if (Spec?.Source == SelectorSource.HandOrBoard)

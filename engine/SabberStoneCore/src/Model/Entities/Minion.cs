@@ -99,6 +99,14 @@ namespace SabberStoneCore.Model.Entities
             }
         }
 
+        internal void UpdateAttackReadinessAfterWindfuryGain()
+        {
+            if (BoardEntryTurn == Game.Turn && !HasCharge && !IsRush) return;
+            if (IsExhausted && HasWindfury && !Untouchable && NumAttacksThisTurn > 0
+                && NumAttacksThisTurn < Actions.CombatRules.AttackLimit(this))
+                IsExhausted = false;
+        }
+
         // An added Charge or Rush (a counting aura or enchantment) gives the same readiness as entering play with it;
         // SET keyword effects already did this, an ADD left the minion exhausted.
         internal void UpdateAttackReadinessAfterKeywordGain()
@@ -149,7 +157,9 @@ namespace SabberStoneCore.Model.Entities
             Actions.PayloadRules.Clear(this, Actions.PayloadPolicy.Silence);
 			if (Actions.HeraldRules.IsSoldier(Card))
             {
-                this[GameTag.TAG_SCRIPT_DATA_NUM_1] = 0;
+                // #275: Silence returns the Soldier to its printed self, so the text counter follows the printed card
+                // ("Deal 2 damage"), never a fabricated 0 ("Deal 0 damage"). The realized factor still drops (printed stats).
+                this[GameTag.TAG_SCRIPT_DATA_NUM_1] = Card[GameTag.TAG_SCRIPT_DATA_NUM_1];
                 this[Actions.HeraldRules.RealizedFactor] = 0;
             }
             // remove keywords
@@ -159,6 +169,7 @@ namespace SabberStoneCore.Model.Entities
 			HasCharge = false;
             IsRush = false;
             CantAttackHeroes = false;
+            if (Card.CantAttack && CantAttack) CantAttack = false; // the card's own printed "Can't attack" is silenceable text; a ban another effect set stays (B16TimersBoundaryProof.Unpinned_Control, SilenceCantAttackProof)
 			HasWindfury = false;
             if (this[GameTag.MEGA_WINDFURY] > 0) this[GameTag.MEGA_WINDFURY] = 0;
             if (this[GameTag.IMMUNE_WHILE_ATTACKING] > 0) this[GameTag.IMMUNE_WHILE_ATTACKING] = 0;
@@ -443,6 +454,7 @@ namespace SabberStoneCore.Model.Entities
             Actions.CostRules.ClearScalarAuraMemory(this);
 			_costManager?.ResetEnchantments();
 			_modifiedCost = null;
+            _explicitCost = null;
 			_modifiedStealth = null;
 			_modifiedTaunt = null;
 			_modifiedCantBeTargetedBySpells = null;
@@ -508,6 +520,7 @@ namespace SabberStoneCore.Model.Entities
                 bool hadWindfury = HasWindfury;
                 this[GameTag.WINDFURY] = value ? 1 : 0;
                 if (hadWindfury && !HasWindfury) UpdateAttackReadinessAfterKeywordLoss();
+                else if (!hadWindfury && HasWindfury) UpdateAttackReadinessAfterWindfuryGain();
             }
 		}
 
@@ -541,7 +554,8 @@ namespace SabberStoneCore.Model.Entities
 			set { this[GameTag.ENRAGED] = value ? 1 : 0; }
 		}
 
-		public bool Freeze => Card.Freeze && !Actions.PastColossalCombat.SilencedWing(this);
+		// Silence removes the Freeze keyword from any freezing minion (retail), not only the Wings.
+		public bool Freeze => Card.Freeze && !IsSilenced;
 
 		public bool Poisonous
 		{
@@ -572,20 +586,6 @@ namespace SabberStoneCore.Model.Entities
 
         public bool Untouchable => Card.Untouchable || IsDormant;
 
-        internal int? CopiedDormantState;
-
-        internal void StartDormant()
-        {
-            if (Card.Id != "CORE_BT_156" && Card.Id != "EDR_469") return;
-            bool copied = CopiedDormantState.HasValue;
-            int dormant = CopiedDormantState ?? 1;
-            CopiedDormantState = null;
-            this[GameTag.DORMANT] = dormant;
-            this[GameTag.DORMANT_VISUAL] = dormant;
-            this[GameTag.UNTOUCHABLE] = dormant;
-            if (!copied) this[GameTag.TAG_SCRIPT_DATA_NUM_1] = Card.Id == "CORE_BT_156" ? 2 : 0;
-        }
-
         internal void LeaveDormant()
         {
             if (!IsDormant) return;
@@ -594,25 +594,6 @@ namespace SabberStoneCore.Model.Entities
             this[GameTag.UNTOUCHABLE] = 0;
             this[GameTag.TAG_SCRIPT_DATA_NUM_1] = 0;
             AttackableByRush = false;
-            RemoveDormantCondition();
-        }
-
-        internal void EnsureDormantCondition()
-        {
-            if (!IsDormant || Card.Id != "EDR_469") return;
-            if (AppliedEnchantments != null)
-                foreach (Enchantment condition in AppliedEnchantments)
-                    if (condition.Card.Id == "EDR_469e") return;
-            Card card = Cards.FromId("EDR_469e");
-            Enchantment helper = Enchantment.GetInstance(Controller, this, this, card);
-            card.Power.Trigger.Activate(helper);
-        }
-
-        internal void RemoveDormantCondition()
-        {
-            if (AppliedEnchantments == null) return;
-            for (int i = AppliedEnchantments.Count - 1; i >= 0; i--)
-                if (AppliedEnchantments[i].Card.Id == "EDR_469e") AppliedEnchantments[i].Remove();
         }
 
         internal void TickDormant()
@@ -630,7 +611,6 @@ namespace SabberStoneCore.Model.Entities
             this[GameTag.DORMANT_VISUAL] = 0;
             this[GameTag.UNTOUCHABLE] = 0;
             this[GameTag.DORMANT_AWAKENED_THIS_TURN] = 1;
-            RemoveDormantCondition();
             IsExhausted = !HasCharge;
             BoardZone.InitialiseMinion(this);
             if (IsRush || HasCharge) IsExhausted = false;

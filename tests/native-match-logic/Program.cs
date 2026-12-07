@@ -37,10 +37,13 @@ internal static partial class Program
             ["--npc-pets-only"] = () => { NpcPetSeatTests(); Console.WriteLine("PASS npc pet seats: resolution, forms, world seats"); },
             ["--coin-flip-only"] = () => { CoinFlipControl(); Console.WriteLine("PASS coin flip: launch-bound control"); },
             ["--debug-scenario-only"] = DebugScenarioChecks,
+            ["--sandbox-stage-only"] = SandboxStageTests.Run,
             ["--fair-view-only"] = FairViewChecks,
             ["--match-event-log-only"] = MatchEventLogChecks,
             ["--controller-admission-only"] = ControllerAdmissionControls,
             ["--hero-replacement-only"] = HeroReplaceHistoryProof.Run,
+            ["--wild-fx-history-only"] = WildFxHistoryProof.Run,
+            ["--weapon-equip-history-only"] = WeaponEquipHistoryProof.Run,
         };
         var unknown = args.Where(arg => !slices.ContainsKey(arg)).ToArray();
         if (unknown.Length != 0) throw new ArgumentException("Unknown argument: " + string.Join(" ", unknown));
@@ -53,13 +56,14 @@ internal static partial class Program
     {
         DebugScenarioLanePaths();
         AcceptsHeroCardScenario();
+        NpcDeckScenario();
         DebugScenarioHumanHeroPower();
         DebugScenarioWounds();
         DebugScenarioCorpses();
         DebugScenarioCorpsesQuest();
         DebugScenarioFile();
         DebugScenarioNeverSettles();
-        Console.WriteLine("PASS debug scenario lane paths, hero cards, hero powers, wounds, Corpses, scenario file and never-settles");
+        Console.WriteLine("PASS debug scenario lane paths, hero cards, npcDeck, hero powers, wounds, Corpses, scenario file and never-settles");
     }
 
     private static void FairViewChecks()

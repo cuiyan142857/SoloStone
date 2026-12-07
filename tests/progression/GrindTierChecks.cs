@@ -40,7 +40,7 @@ internal static class GrindTierChecks
             row => row.GetProperty("shop_gold").GetInt32());
         using var fresh = new LocalProfile(Path.Combine(root, "fresh-shop-quotes.xml"));
         Check(fresh.ClassXp.Values.All(xp => xp == 0) && fresh.FeatsSnapshot().Welcome == null, "quote new player before one-time grants");
-        var products = LocalShop.Default.Products.Where(p => p.Kind == "Deck").ToArray();
+        var products = LocalShop.Default.Products.Where(p => p.Kind == "Deck" && !p.IsClassicOffer).ToArray();
         Check(expected.Count == products.Length, "Python prices every shipped shop deck");
         foreach (var product in products)
             Check(fresh.PurchasePrice(product.Id) == expected[product.RecipeId], "Python equals production PurchasePrice: " + product.Id);
@@ -79,7 +79,7 @@ internal static class GrindTierChecks
         Check(Rank(GrindTiers.Standard2x).RankText.Contains("bonus stars x6") && Rank(GrindTiers.Relaxed2x).RankText.Contains("bonus stars x9")
             && !Rank(GrindTiers.Grinder).RankText.Contains("bonus stars"), "results bonus text uses the stamped pace");
         // Cross-check Python's shipped-deck benchmark against resolved runtime lists and the real crafting boundary.
-        var deckCosts = LocalShop.Default.Products.Where(p => p.Kind == "Deck").Select(product => {
+        var deckCosts = LocalShop.Default.Products.Where(p => p.Kind == "Deck" && !p.IsClassicOffer).Select(product => {
             var recipe = LocalShop.Default.Recipe(product.RecipeId);
             return recipe.Cards.Concat(recipe.Sideboards.SelectMany(board => board.Cards))
                 .Sum(card => LocalCrafting.TryGetPrice(card.Id, out int cost, out _) ? card.Count * cost : 0);

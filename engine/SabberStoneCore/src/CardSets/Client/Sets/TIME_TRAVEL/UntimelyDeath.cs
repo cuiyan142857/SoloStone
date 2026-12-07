@@ -18,6 +18,7 @@ namespace SabberStoneCore.CardSets.Client.Sets
         {
             card.Implemented = true;
             card.ExcludeFromLegacyRandomPools = true;
+            card.ConsumesHistory = true;
             card.Power = new Power { Trigger = new Trigger(TriggerType.DEATH) {
                 TriggerSource = TriggerSource.MINIONS,
                 Condition = new SelfCondition(minion => Qualifies(minion)),

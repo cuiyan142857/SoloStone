@@ -23,9 +23,7 @@ namespace SabberStoneCore.CardSets.Client.Sets
         private static bool CastHolyAndShadowThisTurn(IPlayable source)
         {
             var history = source.Game.HistoryFacts.Query;
-            var casts = history.Casts(history.ThisTurn).Where(f => f.ControllerId == source.Controller.Id
-                && f.EntityId != source.Id && f.CasterKind == HistoryCastKind.Player
-                && f.Outcome == HistoryCastOutcome.Completed).ToArray();
+            var casts = history.PlayerCastsThisTurn(source.Controller.Id).Where(f => f.EntityId != source.Id).ToArray();
             return casts.Any(f => f.SpellSchool == 5) && casts.Any(f => f.SpellSchool == 6);
         }
     }

@@ -47,6 +47,7 @@ namespace SabberStoneCore.Actions
         public static Spell Install(Spell actor)
         {
             if (!Definitions.TryGetValue(actor.Card.AssetId, out var definition)) throw new ArgumentException("Unknown objective.");
+            if (actor.Controller.SecretZone.IsFull) return null;
             if (IsActive(actor))
             {
                 var original = actor;

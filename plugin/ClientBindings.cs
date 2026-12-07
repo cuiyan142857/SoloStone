@@ -27,7 +27,7 @@ internal sealed class NativeCardDrift
 // from the compiled plugin by `tool bindings` and spot-checked by the launcher suite. Unity-free, so tests run it on planted rows.
 // Row: kind, assembly (* when the plugin only knows a name), type, member, signature. Kinds: A assembly, T type, M method, C constructor,
 // F field, P property, E iterator a transpiler patches. Signature: * for any, (params), return(params), or a field's type.
-internal static class ClientBindings
+internal static partial class ClientBindings
 {
     internal const string Resource = "client-bindings.txt";
     // Assemblies the runtime owns or the plugin ships: not the client's to break. One rule, for the scan and for this.
@@ -47,18 +47,6 @@ internal static class ClientBindings
         internal Func<MethodInfo, bool> Iterator;
     }
 
-    internal static string[] ReadRows(Stream stream)
-    {
-        if (stream == null) throw new InvalidOperationException("This SoloStone build is missing its client binding list.");
-        using (var reader = new StreamReader(stream))
-        {
-            // '\r' too: a checkout with Windows line endings embeds the list with CRLF, and no row may keep the '\r'.
-            var rows = reader.ReadToEnd().Split(new[] { '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries).Where(line => line[0] != '#').ToArray();
-            if (rows.Length == 0) throw new InvalidOperationException("This SoloStone build has an empty client binding list.");
-            return rows;
-        }
-    }
-
     // The targets this client lacks, in row order. Anything that throws while looking counts as lacking: V1 fails closed.
     internal static List<string> Missing(IEnumerable<string> rows, Client client)
     {
@@ -67,12 +55,39 @@ internal static class ClientBindings
         var signatures = new Dictionary<MethodBase, string[]>();
         foreach (string row in rows)
         {
-            string[] p = row.Split('\t');
-            if (p.Length != 5) { missing.Add("unreadable row: " + row); continue; }
-            try { if (!Present(p, client, methods, signatures)) missing.Add(Describe(p)); }
-            catch (Exception error) when (!(error is OutOfMemoryException)) { missing.Add(Describe(p) + " (" + error.GetType().Name + ")"); }
+            var alternatives = Alternatives(row).Select(option => option.Split('\t')).ToArray();
+            if (!ValidAlternatives(alternatives)) { missing.Add("unreadable row: " + row); continue; }
+            var problems = new List<string>();
+            foreach (var target in alternatives)
+            {
+                try
+                {
+                    if (Present(target, client, methods, signatures, alternatives.Length > 1)) break;
+                    problems.Add(Describe(target));
+                }
+                catch (Exception error) when (!(error is OutOfMemoryException))
+                {
+                    problems.Add(Describe(target) + " (" + error.GetType().Name + ")");
+                }
+            }
+            if (problems.Count == alternatives.Length) missing.Add(string.Join(" or ", problems));
         }
         return missing;
+    }
+
+    // Classification uses complete manifest rows (including overload signatures). Any unclassified row is required.
+    internal static List<string> CheckFeatures(IEnumerable<string> rows, Client client, IEnumerable<string> classicRows,
+        Action<string, string> unavailable)
+    {
+        var features = classicRows.Select(line => line.Split(new[] { '\t' }, 2)).ToDictionary(p => p[1], p => p[0], StringComparer.Ordinal);
+        var required = new List<string>();
+        foreach (var group in rows.GroupBy(row => features.TryGetValue(row, out var feature) ? feature : null))
+        {
+            var missing = Missing(group, client);
+            if (group.Key == null) required.AddRange(missing);
+            else if (missing.Count != 0) unavailable(group.Key, Summary("client code targets", missing));
+        }
+        return required;
     }
 
     internal static string Describe(string[] p)
@@ -87,14 +102,17 @@ internal static class ClientBindings
         }
     }
 
-    private static bool Present(string[] p, Client client, Dictionary<Type, MethodBase[]> methods, Dictionary<MethodBase, string[]> signatures)
+    private static bool Present(string[] p, Client client, Dictionary<Type, MethodBase[]> methods, Dictionary<MethodBase, string[]> signatures, bool exactAlternative)
     {
         string kind = p[0], assembly = p[1], type = p[2], member = p[3], signature = p[4];
         if (kind == "A") return client.Assembly(assembly);
         Type owner = client.Type(assembly, type);
         if (owner == null) return false;
         if (kind == "T") return true;
-        if (kind == "C") return FindMethods(owner, methods).Any(method => method is ConstructorInfo && Matches(method, signature, signatures));
+        if (kind == "C") return FindMethods(owner, methods).Any(method => method is ConstructorInfo && Matches(method, signature, signatures)
+            && (!exactAlternative || method.GetMethodBody() != null));
+        if (exactAlternative) return FindMethods(owner, methods).Any(method => method is MethodInfo && method.Name == member
+            && Matches(method, signature, signatures) && method.GetMethodBody() != null);
         for (Type current = owner; current != null; current = current.BaseType)
         {
             if (kind == "F")
@@ -161,10 +179,12 @@ internal static class ClientBindings
     internal static List<string> Uncovered(IEnumerable<MethodBase> patched, IEnumerable<string> rows, ICollection<MethodBase> selfAdapting)
     {
         var named = new HashSet<string>(StringComparer.Ordinal);
-        foreach (string row in rows)
+        foreach (string row in rows.SelectMany(Alternatives))
         {
             string[] p = row.Split('\t');
-            if (p.Length == 5 && (p[0] == "M" || p[0] == "C" || p[0] == "E")) named.Add(p[2] + "." + p[3]);
+            if (p.Length != 5) continue;
+            if (p[0] == "M" || p[0] == "C" || p[0] == "E") named.Add(p[2] + "." + p[3]);
+            else if (p[0] == "P") { named.Add(p[2] + ".get_" + p[3]); named.Add(p[2] + ".set_" + p[3]); }
         }
         var uncovered = new List<string>();
         foreach (MethodBase method in patched)

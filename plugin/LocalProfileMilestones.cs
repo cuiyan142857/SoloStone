@@ -21,10 +21,14 @@ public sealed partial class LocalProfile
     // An abandoned match (RecoverInterrupted) never pays them: its grants would never be presented.
     private static int? LegendNumberAfter(LocalProfileData next, LocalMatchRecord match)
     {
-        var lookup = NpcLegendNumber;
-        if (lookup == null || match.Result == "Abandoned" || match.Ladder.StarsAfter < LadderRules.LegendIndex || !match.Ladder.RatingAfter.HasValue) return null;
+        if (match.Result == "Abandoned" || match.Ladder.StarsAfter < LadderRules.LegendIndex || !match.Ladder.RatingAfter.HasValue) return null;
+        return LegendNumberAt(match.Ladder.RatingAfter.Value, RankedMatches(next, match.Mode == CasualRules.ClassicRanked).Count + 1);
+    }
+
+    private static int? LegendNumberAt(double rating, int matchCount)
+    {
         try {
-            int? number = lookup(match.Ladder.RatingAfter.Value, RankedMatches(next).Count + 1);
+            int? number = NpcLegendNumber?.Invoke(rating, matchCount);
             return number.HasValue && number.Value >= 1 ? number : null;
         } catch (Exception) { return null; }
     }
@@ -75,9 +79,31 @@ public sealed partial class LocalProfile
         next.MilestoneCatchUp = new LocalMilestoneCatchUp { Id = CreationReceiptId, TierRewards = granted, Acknowledged = true };
     }
 
+    private const int ClassicMilestoneGold = 50;
+
     private static List<LocalTierReward> SettleMilestones(LocalProfileData next, LocalMatchRecord match)
     {
         var context = new MatchMilestoneContext(next, match);
+        if (match.Mode == CasualRules.ClassicRanked) {
+            var paid = new List<LocalTierReward>();
+            foreach (string floor in match.Ladder.FloorsReached.Concat(match.Ladder.LegendReached ? new[] { "legend" } : Array.Empty<string>())) {
+                string id = "classic-" + floor;
+                var state = next.ClassicLadderState;
+                if (state.FloorsRewarded.Contains(id)) continue;
+                state.FloorsRewarded.Add(id);
+                AddPacks(next, FairPackRules.Classic, 1);
+                next.GoldBalance = checked(next.GoldBalance + ClassicMilestoneGold);
+                var receipt = new LocalTierReward { MilestoneId = id, FirstTime = true };
+                receipt.Grants.Add(new LocalTierGrant { Kind = LocalTierGrantKind.Gold, Ref = "gold", Count = ClassicMilestoneGold });
+                receipt.Grants.Add(new LocalTierGrant { Kind = LocalTierGrantKind.Pack, Ref = FairPackRules.Classic, Count = 1 });
+                if (floor == "legend") {
+                    next.ClassicLegendDeck = context.DeckSnapshot ?? new LocalLegendDeck { Legacy = true };
+                    receipt.Grants.Add(new LocalTierGrant { Kind = LocalTierGrantKind.LegendDeck, Ref = "classic-legend", Count = 1 });
+                }
+                paid.Add(receipt);
+            }
+            return paid;
+        }
         var rewards = LocalLadderMilestones.Evaluate(match.Ladder.StarsBefore, match.Ladder.StarsAfter,
             LegendNumberAfter(next, match), next.LadderState.FloorsRewarded, MilestoneCatalog.V1, context);
         if (match.Ladder.LadderRuleVersion >= 2) {
@@ -93,6 +119,39 @@ public sealed partial class LocalProfile
         }
         return ApplyMilestoneGrants(next, rewards, match,
             rewards.Any(r => r.MilestoneId == "legend") ? context.DeckSnapshot : null);
+    }
+
+    private static void ValidateClassicMilestones(LocalProfileData profile, List<LocalMatchRecord> matches)
+    {
+        var floors = new List<string>();
+        string legendMatch = null;
+        foreach (var match in matches) {
+            var ladder = match.Ladder;
+            if (ladder?.FloorsReached == null || match.TierRewards == null)
+                throw new InvalidOperationException("Missing Classic ranked receipt.");
+            var expected = ladder.FloorsReached.Select(id => "classic-" + id)
+                .Concat(ladder.LegendReached ? new[] { "classic-legend" } : Array.Empty<string>()).ToList();
+            if (!expected.SequenceEqual(match.TierRewards.Select(t => t.MilestoneId)))
+                throw new InvalidOperationException("Classic milestone receipt disagrees with the rank change.");
+            foreach (var tier in match.TierRewards) {
+                bool legend = tier.MilestoneId == "classic-legend";
+                if (!tier.FirstTime || tier.Grants.Count != (legend ? 3 : 2) ||
+                    !tier.Grants.Any(g => g.Kind == LocalTierGrantKind.Gold && g.Ref == "gold" && g.Count == ClassicMilestoneGold) ||
+                    !tier.Grants.Any(g => g.Kind == LocalTierGrantKind.Pack && g.Ref == FairPackRules.Classic && g.Count == 1) ||
+                    legend && !tier.Grants.Any(g => g.Kind == LocalTierGrantKind.LegendDeck && g.Ref == "classic-legend" && g.Count == 1))
+                    throw new InvalidOperationException("Invalid Classic milestone grant.");
+                if (legend) legendMatch = match.Id;
+            }
+            floors.AddRange(expected);
+        }
+        if (!floors.SequenceEqual(profile.ClassicLadderState?.FloorsRewarded ?? new List<string>()) ||
+            floors.Distinct().Count() != floors.Count || (legendMatch != null) != (profile.ClassicLegendDeck != null))
+            throw new InvalidOperationException("Classic milestone history disagrees with the save.");
+        var deck = profile.ClassicLegendDeck;
+        if (deck != null && !deck.Legacy) {
+            if (deck.MatchId != legendMatch) throw new InvalidOperationException("Invalid Classic Legend match.");
+            LocalDecks.ClassicDraft(deck.DeckName, deck.Hero, deck.Cards.ToArray(), deck.Sideboards, true, stored: true);
+        }
     }
 
     private static List<LocalTierReward> ApplyMilestoneGrants(LocalProfileData next,
@@ -175,7 +234,7 @@ public sealed partial class LocalProfile
             return (lookup == null ? null : Seam(() => lookup(milestoneId)?.Where(LocalShop.ValidId).Distinct(StringComparer.Ordinal).ToArray()))
                 ?? Array.Empty<string>();
         }
-        private static IEnumerable<LocalDeck> Decks => LocalDecks.All.Concat(LocalDecks.TestLoaners).Concat(LocalDecks.TestOpponents)
+        private static IEnumerable<LocalDeck> Decks => LocalDecks.ClassicStarters.Concat(LocalDecks.All).Concat(LocalDecks.TestLoaners).Concat(LocalDecks.TestOpponents)
             .Concat(LocalDecks.PlayerStarterDecks).Concat(LocalDecks.NpcDecks);
 
         internal MatchMilestoneContext(LocalProfileData profile, LocalMatchRecord match)

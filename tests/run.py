@@ -33,6 +33,7 @@ skipped, 2 the tool could not start (no SDK, unknown suite, bad --client folder,
 import argparse
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import subprocess
@@ -93,12 +94,17 @@ class Suite:
             return 'its tests use unix paths and tools, so they do not run on Windows'
         if self.kind == 'mono' and os.name != 'nt' and not shutil.which('mono'):
             return 'needs mono on PATH (the client runs on Mono, and this suite patches under it)'
+        if self.name in ('classic-cards-client', 'classic-profile-client', 'classic-legacy-client') and not Path(os.environ.get('SOLOSTONE_CLASSIC_MATCH_CACHE', '')).is_file():
+            return 'set SOLOSTONE_CLASSIC_MATCH_CACHE to the local Classic catalog (docs/TESTING.md)'
         if self.needs_client:
             missing = [name for name in CLIENT_FILES if not (GAME_REFERENCES / name).is_file()]
             if missing:
                 return ('needs your own Hearthstone client: references/game lacks ' + ', '.join(missing[:3])
                         + (' and %d more' % (len(missing) - 3) if len(missing) > 3 else '') + ' (run with --client DIR)')
-        absent = [path for path in self.needs_local if not (ROOT / path).exists()]
+        paths = self.needs_local
+        if self.name in ('native-match', 'transport-invariants'):
+            paths = [client_input(path) if path in (CARDDB, FX_CENSUS) else path for path in paths]
+        absent = [path for path in paths if not (ROOT / path).exists()]
         if absent:
             return 'needs data built locally from your client, not found: ' + ', '.join(absent)
         return None
@@ -111,11 +117,15 @@ class Suite:
 GOLDENS = ('classic-source', 'modern', 'core-reprints', 'core-2026', 'offline-standard-pools-v1')
 
 SUITES = [
+    Suite('classic-cards', 'dotnet', 'Classic catalog admission and pool isolation with synthetic definitions',
+          'tests/classic-cards/ClassicCards.csproj', args=['--synthetic']),
     Suite('cards', 'dotnet', 'card catalog and pool counts, rarity rules, and card scenarios on the engine (damage, auras, deathrattles, secrets)', 'tests/cards/CardsTests.csproj'),
     Suite('fair-packs', 'dotnet', 'pack opening: fair rolls, pity rules and the frozen pack results', 'tests/fair-packs/FairPackTests.csproj'),
     Suite('ladder-rules', 'dotnet', 'ranked ladder rules (stars, floors, rewards) and a simulated climb through a synthetic opponent world',
           'tests/ladder-rules/LadderRulesTests.csproj'),
     Suite('recipes', 'dotnet', 'the shipped shop deck recipes validate and follow the recipe rules', 'tests/recipes/RecipeTests.csproj'),
+    Suite('runs', 'dotnet', 'run modes (Dungeon Run): the run definitions, strict content admission and the run rules',
+          'tests/runs/RunsTests.csproj'),
     Suite('npc-world', 'dotnet', 'opponent decks, skills, personalities, matchmaking and the opponent population',
           'tests/npc-world/NpcWorldTests.csproj'),
     Suite('npc-world-distribution', 'dotnet', 'opponent mistake distribution: 200 seeded trials per skill tier on six fixtures stay inside the priced bounds (about a minute)',
@@ -146,7 +156,8 @@ SUITES = [
     Suite('fuzz', 'hssim', '200 random games: no crash, same result twice, no broken invariant',
           commands=[['fuzz', '--games', '200', '--seed', '1']]),
     Suite('launcher', 'dotnet', 'the launcher and installer logic (some checks skip without a Hearthstone client)',
-          'installer/SoloStone.Launcher.Tests/SoloStone.Launcher.Tests.csproj', artifacts='launcher', release_launcher=True),
+          'installer/SoloStone.Launcher.Tests/SoloStone.Launcher.Tests.csproj', artifacts='launcher', release_launcher=True,
+          prebuild=['installer/SoloStone.Linux/SoloStone.Linux.csproj']),
     Suite('run-tool', 'python', 'this runner: --client never loses the copy already in references/game', folder='tests/run-tool'),
     Suite('facts-drift', 'python', 'the card drift file (facts/drift/) is well formed and agrees with the card file', folder='tests/facts-drift'),
     Suite('installer-python', 'python', 'the installer build tools (stage and loader checks; not on Windows)', folder='installer',
@@ -190,7 +201,23 @@ SUITES += [
 # repository, except what is built locally from a client (needs_local).
 # Card and shop data exported from your own client with maintainer tools (docs/TESTING.md, "Data built locally"). Never committed.
 CARDDB = 'data/carddb/37.0.0.254477/cards.json.gz'
+FX_CENSUS = 'data/fx/empty-playeffect-37.0.0.254477.tsv'
+
+
+def client_input(path):
+    build = os.getenv('SOLOSTONE_TEST_CLIENT_BUILD') or '37.0.0.254477'
+    if not all(part.isascii() and part.isdecimal() for part in build.split('.')) or len(build.split('.')) != 4:
+        raise ValueError('SOLOSTONE_TEST_CLIENT_BUILD must be a four-part numeric version')
+    return path.replace('37.0.0.254477', build)
+
 SUITES += [
+    Suite('classic-profile-client', 'dotnet', 'Classic decks, save round trips, ladder isolation, milestones and economy',
+          'tests/native-match/NativeMatchTests.csproj', args=['--classic-profile-only'], needs_client=True,
+          needs_local=PLUGIN_REFERENCES),
+    Suite('classic-cards-client', 'dotnet', 'installed Classic inventory, card plays and historical rules',
+          'tests/classic-cards/ClassicCards.csproj', needs_client=True),
+    Suite('classic-legacy-client', 'dotnet', 'shared card proofs against installed Classic printings',
+          'tests/engine-proof/EngineProof.csproj', args=['--classic-legacy-fixtures'], needs_client=True),
     Suite('engine-proof-client', 'dotnet', 'engine proofs that compare the engine with your client (card definitions file, hero powers, '
           'independent pool derivation) and the native transport halves of engine proofs',
           'tests/engine-proof/EngineProof.csproj', props=['-p:ClientTransport=true'], artifacts='engine-proof-client', needs_client=True,
@@ -202,7 +229,7 @@ SUITES += [
           'tests/native-bindings/NativeBindingTests.csproj', needs_client=True, needs_local=PLUGIN_REFERENCES),
     Suite('native-match', 'dotnet', 'the native match: plugin match logic on recorded games, and the recipe editor of the built plugin (the checks that need no client are in native-match-logic)',
           'tests/native-match/NativeMatchTests.csproj', needs_client=True, prebuild=['plugin/OfflineProbe.csproj'],
-          needs_local=PLUGIN_REFERENCES + (CARDDB, 'data/fx/empty-playeffect-37.0.0.254477.tsv')),
+          needs_local=PLUGIN_REFERENCES + (CARDDB, FX_CENSUS)),
     Suite('transport-invariants', 'dotnet', 'engine-to-client transport: invariants over recorded and random games (long)',
           'tests/transport-invariants/TransportInvariants.csproj', args=['--strict'], needs_client=True, needs_local=(CARDDB,)),
 ]
@@ -243,12 +270,15 @@ def collect_client(given):
     # only a link to the client is fine: replacing the link loses nothing.
     if managed.resolve() == GAME_REFERENCES.resolve():
         raise Usage(f'--client {given} is references/game itself: its libraries are already in place, run without --client')
-    for name in CLIENT_FILES:
+    files = list(CLIENT_FILES)
+    if (managed / 'Blizzard.T5.Game.dll').is_file():
+        files.append('Blizzard.T5.Game.dll')
+    for name in files:
         target = GAME_REFERENCES / name
         if target.exists() and not target.is_symlink() and os.path.samefile(managed / name, target):
             raise Usage(f'--client {given}: {name} there is the same file as the copy in references/game, so there is '
                         'nothing to copy; run without --client')
-    for name in CLIENT_FILES:
+    for name in files:
         target = GAME_REFERENCES / name
         partial = target.with_name(target.name + '.partial')
         partial.unlink(missing_ok=True)
@@ -269,8 +299,9 @@ def tail(path, count=TAIL_LINES):
 
 
 class Runner:
-    def __init__(self, dotnet, artifacts, build, verbose):
+    def __init__(self, dotnet, artifacts, build, verbose, *, strict_transport=None):
         self.dotnet, self.artifacts, self.build, self.verbose = dotnet, Path(artifacts), build, verbose
+        self.strict_transport = strict_transport
         self.logs = self.artifacts / 'logs'
         self.logs.mkdir(parents=True, exist_ok=True)
         self.engine_built = None  # None not tried, else True or False
@@ -286,20 +317,20 @@ class Runner:
     def hssim_dll(self):
         return self.shared() / 'bin' / 'HsSim' / 'release' / 'HsSim.dll'
 
-    def step(self, log, command, label, env=None):
+    def step(self, log, command, label, env=None, *, pass_fds=()):
         """Run one command from the repository root, appending its output to `log`. Returns True on exit 0."""
         with open(log, 'ab') as handle:
             handle.write(f'$ {" ".join(str(part) for part in command)}\n'.encode())
             handle.flush()
             if self.verbose:
                 result = subprocess.run([str(part) for part in command], cwd=ROOT, env=env or self.env, stdout=subprocess.PIPE,
-                                        stderr=subprocess.STDOUT)
+                                        stderr=subprocess.STDOUT, pass_fds=pass_fds)
                 handle.write(result.stdout)
                 sys.stdout.buffer.write(result.stdout)
                 sys.stdout.flush()
             else:
                 result = subprocess.run([str(part) for part in command], cwd=ROOT, env=env or self.env, stdout=handle,
-                                        stderr=subprocess.STDOUT)
+                                        stderr=subprocess.STDOUT, pass_fds=pass_fds)
             handle.write(f'[{label} exit {result.returncode}]\n'.encode())
         return result.returncode == 0
 
@@ -326,6 +357,11 @@ class Runner:
         return ok, time.monotonic() - started, log
 
     def run_dotnet(self, suite, log):
+        # A gate can supply the strict command prefix. The suite owns the args; the wrapper owns the evidence lock.
+        if suite.name == 'transport-invariants' and self.strict_transport is not None:
+            command = self.strict_transport(self.dotnet)
+            if command is not None:
+                return self.step(log, [*command, *suite.args], 'run', env=os.environ)
         artifacts = self.artifacts / suite.artifacts if suite.artifacts else self.shared()
         props = list(suite.props)
         if suite.needs_engine:
@@ -347,7 +383,17 @@ class Runner:
         if not program.is_file():
             Path(log).write_bytes(Path(log).read_bytes() + f'missing build output {program}\n'.encode())
             return False
-        return self.step(log, [self.dotnet, program, *suite.args], 'run')
+        command = [self.dotnet, program, *suite.args]
+        if suite.name == 'transport-invariants' and os.name != 'nt':
+            import fcntl
+
+            # The transport child keeps the evidence lock if this wrapper exits first.
+            lock = ROOT / 'sim/.build/transport/run.lock'
+            lock.parent.mkdir(parents=True, exist_ok=True)
+            with lock.open('a') as handle:
+                fcntl.flock(handle, fcntl.LOCK_EX)
+                return self.step(log, command, 'run', pass_fds=(handle.fileno(),))
+        return self.step(log, command, 'run')
 
     def prebuild_with_client(self, log, suite):
         """With a client set up, build what the suite's client-only check reads. False (a failure) when that cannot be done:
@@ -401,10 +447,53 @@ class Runner:
         return self.step(log, [sys.executable, '-I', '-B', '-m', 'unittest', 'discover', '-s', suite.folder, '-p', 'test_*.py'], 'run', env)
 
 
+SHARD_WEIGHTS = {
+    'engine-proof': 680,
+    'launcher': 210,
+    'ai-golden': 200,
+    'goldens-rerecord': 155,
+    'npc-world-distribution': 85,
+    'shop': 60,
+    'progression': 45,
+    'fair-packs': 40,
+    'native-match-logic': 36,
+    'fuzz': 34,
+    'npc-world': 28,
+    'goldens': 22,
+    'classic-cards': 19,
+    'ladder-rules': 16,
+    'ladder': 14,
+}
+
+
+def parse_shard(spec):
+    if not re.fullmatch(r'[0-9]{1,9}/[0-9]{1,9}', spec):
+        raise Usage(f'invalid --shard {spec!r}: expected K/N (1-based, e.g. 1/4)')
+    index, total = (int(part) for part in spec.split('/'))
+    if total < 1 or index < 1 or index > total:
+        raise Usage(f'invalid --shard {spec!r}: K must be between 1 and N')
+    return index, total
+
+
+def select_shard(suites, index, total):
+    """Deterministic greedy bin-packing so every suite lands in exactly one shard."""
+    if total > len(suites):
+        raise Usage(f'invalid --shard {index}/{total}: cannot split {len(suites)} suite(s) into {total} shards')
+    loads = [0] * total
+    buckets = [[] for _ in range(total)]
+    ordered = sorted(enumerate(suites), key=lambda item: (-SHARD_WEIGHTS.get(item[1].name, 10), item[0]))
+    for original_index, suite in ordered:
+        bucket = min(range(total), key=lambda i: (loads[i], i))
+        buckets[bucket].append((original_index, suite))
+        loads[bucket] += SHARD_WEIGHTS.get(suite.name, 10)
+    return [suite for _, suite in sorted(buckets[index - 1], key=lambda item: item[0])]
+
+
 def parse(argv):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--list', action='store_true', help='list the suites and exit')
     parser.add_argument('--suite', action='append', default=[], metavar='NAME', help='run only this suite (repeatable)')
+    parser.add_argument('--shard', metavar='K/N', help='run deterministic shard K of N (1-based, e.g. 1/4)')
     parser.add_argument('--no-build', action='store_true', help='skip the builds; needs --artifacts of an earlier run')
     parser.add_argument('--artifacts', type=Path, help='keep build output and logs here (default: a temporary folder, removed after)')
     parser.add_argument('--dotnet', help='path of the dotnet program (default: DOTNET, then PATH)')
@@ -415,24 +504,29 @@ def parse(argv):
     return parser.parse_args(argv)
 
 
-def main(argv=None):
+def main(argv=None, *, strict_transport=None):
     args = parse(argv)
-    if args.list:
-        width = max(len(suite.name) for suite in SUITES)
-        for suite in SUITES:
-            say(f'{suite.name.ljust(width)}  [{suite.tier}]  {suite.what}')
-        return 0
     try:
         unknown = [name for name in args.suite if name not in BY_NAME]
         if unknown:
             raise Usage('unknown suite: ' + ', '.join(unknown) + ' (see --list)')
         if args.ci and args.client:
             raise Usage('--ci runs only the suites that need no client, so it cannot be combined with --client')
+        if args.shard is not None and args.suite:
+            raise Usage('--shard cannot be combined with --suite')
         chosen = [BY_NAME[name] for name in args.suite] if args.suite else SUITES
         if args.ci:
             if any(suite.tier == 'client' for suite in chosen) and args.suite:
                 raise Usage('--ci cannot run a client-tier suite: ' + ', '.join(suite.name for suite in chosen if suite.tier == 'client'))
             chosen = [suite for suite in chosen if suite.tier == 'ci']
+        if args.shard is not None:
+            index, total = parse_shard(args.shard)
+            chosen = select_shard(chosen, index, total)
+        if args.list:
+            width = max((len(suite.name) for suite in chosen), default=0)
+            for suite in chosen:
+                say(f'{suite.name.ljust(width)}  [{suite.tier}]  {suite.what}')
+            return 0
         managed = find_managed(args.client) if args.client else None
         if args.no_build and not args.artifacts:
             raise Usage('--no-build needs --artifacts, the folder of an earlier run')
@@ -458,7 +552,7 @@ def main(argv=None):
         artifacts = Path(temporary)
     results = []
     try:
-        runner = Runner(dotnet, artifacts, not args.no_build, args.verbose)
+        runner = Runner(dotnet, artifacts, not args.no_build, args.verbose, strict_transport=strict_transport)
         say(f'run.py: {len(chosen)} suites, artifacts in {artifacts}')
         for suite in chosen:
             say(f'--- {suite.name}')

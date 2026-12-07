@@ -23,6 +23,9 @@ internal static class MedalProjectionTests
             }
             return packet;
         }
+        var classic = NativeUIProbe.ProjectMedal(new LadderMedal { StarLevel = 7 }, 1050, 3, 2, classic: true);
+        Require(classic.MedalData.Count == 1 && classic.MedalData[FormatType.FT_CLASSIC].StarLevel == 7
+            && classic.MedalData[FormatType.FT_CLASSIC].SeasonWins == 2, "Classic packets carry their own rank and history");
         var completeLegend = Verify(1800, 20, 12, 42); // Ordinary Legend, before settlement.
         Require(NativeUIProbe.CompleteGameplayMedal(numbers, completeLegend, FormatType.FT_STANDARD),
             "gameplay Legend medal accepts a deterministic number");
@@ -76,7 +79,7 @@ internal static class MedalProjectionTests
     private static void Require(bool value, string message) { if (!value) throw new Exception(message); }
 }
 
-internal enum FormatType { FT_STANDARD, FT_WILD }
+internal enum FormatType { FT_STANDARD, FT_WILD, FT_CLASSIC }
 internal static class NetCache
 {
     internal sealed class NetCacheMedalInfo { internal readonly Dictionary<FormatType, PegasusUtil.MedalInfoData> MedalData = new(); }

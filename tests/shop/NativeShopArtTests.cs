@@ -144,22 +144,23 @@ static class NativeShopArtTests
         check(!NativeShopArtQueue.Quiet(10f, 7f) && NativeShopArtQueue.Quiet(11f, 7f), "pre-warm waits for 4 s without input");
 
         // Open category: the first one with products.
-        check(NativeShopTabs.Ids.SequenceEqual(new[] { "cards", "decks_1", "decks_2", "skins", "themes" }), "stable category ids in drawer order");
-        check(NativeShopTabs.KitBadgeTabs.SetEquals(new[] { "decks_1", "decks_2" }), "kit badges only on Decks I and Decks II categories");
+        check(NativeShopTabs.Ids.SequenceEqual(new[] { "cards", "decks_1", "decks_2", "classic", "cosmetics" }), "stable category ids in drawer order");
+        check(NativeShopTabs.KitBadgeTabs.SetEquals(new[] { "decks_1", "decks_2", "classic" }), "kit badges only on Decks I, Decks II and Classic categories");
         check(NativeShopTabs.DeckClasses.Select(c => c.Hero).SequenceEqual(new[] {
             "HERO_11", "HERO_10", "HERO_06", "HERO_05", "HERO_08", "HERO_04", "HERO_09", "HERO_03", "HERO_02", "HERO_07", "HERO_01"
         }) && NativeShopTabs.DeckClasses.Select(c => c.Tab).SequenceEqual(Enumerable.Repeat("decks_1", 6).Concat(Enumerable.Repeat("decks_2", 5))), "class hero order and six/five split");
         check(NativeShopTabs.DeckClasses.All(c => c.Id == "deck_" + c.Label.ToLowerInvariant().Replace(" ", "")), "class sub-tab ids match labels");
         check(NativeShopTabs.SubTabs.SequenceEqual(new[] { "packs" }.Concat(NativeShopTabs.DeckClasses.Select(c => c.Id))
-            .Concat(new[] { "hero_skins", "card_backs", "coin_list", "pet_list", "board_list", "theme_list" })), "stable sub-tab ids");
+            .Concat(new[] { "classic_decks", "hero_skins", "card_backs", "coin_list", "pet_list", "board_list", "theme_list" })), "stable sub-tab ids");
         check(NativeShopTabs.OpenTab(new[] { "Board", "Pack" }) == NativeShopTabs.Cards, "cards first");
         check(NativeShopTabs.OpenTab(new[] { "Deck", "Pack" }) == NativeShopTabs.Cards, "packs before decks");
         check(NativeShopTabs.OpenTab(new[] { "Board", "Deck" }) == "decks_1", "decks open Decks I");
         check(NativeShopTabs.OpenTab(new[] { "Deck", "Recipe" }, new[] { "HERO_09", "HERO_01" }) == "decks_2", "only Priest-Warrior decks open Decks II");
+        check(NativeShopTabs.OpenTab(new[] { "Deck", "Recipe" }, Array.Empty<string>(), hasClassicDeck: true) == NativeShopTabs.Classic, "only Classic decks open Classic");
         check(NativeShopTabs.OpenTab(new[] { "Recipe" }, new[] { "HERO_09", "HERO_11" }) == "decks_1", "any Decks I class opens Decks I");
         check(NativeShopTabs.OpenTab(new[] { "HeroSkin", "Recipe" }) == "decks_1", "recipes open Decks I");
-        check(NativeShopTabs.OpenTab(new[] { "HubTheme", "CardBack" }) == NativeShopTabs.Skins, "no cards: skins");
-        check(NativeShopTabs.OpenTab(new[] { "Board" }) == NativeShopTabs.Themes, "only themes");
+        check(NativeShopTabs.OpenTab(new[] { "HubTheme", "CardBack" }) == NativeShopTabs.Cosmetics, "no cards or decks: cosmetics");
+        check(NativeShopTabs.OpenTab(new[] { "Board" }) == NativeShopTabs.Cosmetics, "only boards: cosmetics");
         check(NativeShopTabs.OpenTab(Array.Empty<string>()) == NativeShopTabs.Cards && NativeShopTabs.OpenTab(null) == NativeShopTabs.Cards, "empty catalogue: cards");
         var messages = new List<string>();
         try {
