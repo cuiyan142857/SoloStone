@@ -42,6 +42,11 @@ Download **`SoloStone-linux-<version>.tar.gz`** and follow [LINUX.md](docs/LINUX
   to the copy and blocks the copy from the internet. Your normal Hearthstone folder is only read.
 - **A local game with computer opponents.** Opponents have their own decks, skill levels and personalities. You climb
   a local ladder, build decks, open packs and earn rewards by playing.
+- **Arena.** New offline runs draft from the Black Empire-era pool. The first pick offers three packages, each
+  with a legendary and three supporting cards. Pick 26 more cards to complete the deck. NPCs draft from the same
+  pool and old runs keep their original draft rules. SoloStone uses local offering weights. It rolls 70% common,
+  20% rare and 10% epic for each later offer, with a fallback for small pools. Eligible class cards have triple
+  the weight of neutral cards. Sets have no separate multiplier, so their offer shares depend on eligible cards.
 - **Dungeon Run.** The Kobolds & Catacombs roguelike, under **Modes**: pick a class, beat eight bosses, take loot and
   treasures between fights, one loss ends the run. Bosses, loot and treasures follow the
   [Hearthstone Wiki](https://hearthstone.wiki.gg/wiki/Dungeon_Run). Zephrys the Great can appear in the Mage, Priest and

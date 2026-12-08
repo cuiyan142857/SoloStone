@@ -8,7 +8,10 @@ public sealed class ArenaPick
 {
     public List<string> Offers = new List<string>();
     public int Index;
-    internal ArenaPick Copy() => new ArenaPick { Offers = Offers.ToList(), Index = Index };
+    public List<List<string>> Companions = new List<List<string>>();
+    public bool ShouldSerializeCompanions() => Companions.Count != 0;
+    internal ArenaPick Copy() => new ArenaPick { Offers = Offers.ToList(), Index = Index,
+        Companions = Companions.Select(cards => cards.ToList()).ToList() };
 }
 
 public sealed class ArenaRun
@@ -25,6 +28,8 @@ public sealed class ArenaRun
     public List<string> Deck = new List<string>();
     // The offer of the pick in progress, stored when it is generated: a later card-pool or rules change never rerolls it.
     public List<string> PendingOffers = new List<string>();
+    public List<List<string>> PendingCompanions = new List<List<string>>();
+    public bool ShouldSerializePendingCompanions() => PendingCompanions.Count != 0;
     public bool ShouldSerializePendingOffers() => PendingOffers != null && PendingOffers.Count != 0;
     public int Wins, Losses;
     public int EntryGold;
@@ -36,6 +41,7 @@ public sealed class ArenaRun
         RunId = RunId, Seed = Seed, RulesVersion = RulesVersion, GrindTier = GrindTier, Phase = Phase,
         HeroOffers = HeroOffers.ToList(), Hero = Hero, HeroIndex = HeroIndex,
         Picks = Picks.Select(pick => pick.Copy()).ToList(), Deck = Deck.ToList(), PendingOffers = PendingOffers?.ToList() ?? new List<string>(), Wins = Wins, Losses = Losses,
+        PendingCompanions = PendingCompanions.Select(cards => cards.ToList()).ToList(),
         EntryGold = EntryGold, EntryRequestId = EntryRequestId, Reward = CopyReward(Reward), Retired = Retired
     };
 
@@ -60,7 +66,7 @@ public sealed class ArenaRun
 
     internal void End(bool retired, string packType)
     {
-        Retired = retired; Phase = ArenaPhase.RewardPending; PendingOffers = new List<string>();
+        Retired = retired; Phase = ArenaPhase.RewardPending; PendingOffers = new List<string>(); PendingCompanions = new List<List<string>>();
         Reward = DraftRules.Arena(RulesVersion).Reward(RunId, Wins, GrindTier, packType);
     }
 
@@ -71,7 +77,7 @@ public sealed class ArenaRun
         var rules = DraftRules.Arena(RulesVersion);
         if (!Guid.TryParseExact(RunId, "D", out _) || !ValidRequest(EntryRequestId) || !GrindTiers.IsKnown(GrindTier)
             || EntryGold <= 0 || HeroOffers == null || Picks == null || Deck == null || PendingOffers == null
-            || !ValidOffer(HeroOffers, rules.OfferSize) || Picks.Count > rules.DeckSize
+            || !ValidOffer(HeroOffers, rules.OfferSize) || Picks.Count > rules.PickCount
             || Wins < 0 || Wins > rules.MaxWins || Losses < 0 || Losses > rules.MaxLosses
             || Wins == rules.MaxWins && Losses == rules.MaxLosses
             || Retired && (Wins == rules.MaxWins || Losses == rules.MaxLosses)
@@ -81,18 +87,23 @@ public sealed class ArenaRun
                 || Phase != ArenaPhase.ChoosingHero && Phase != ArenaPhase.RewardPending) Invalid();
         } else if (HeroIndex < 0 || HeroIndex >= rules.OfferSize || Hero != HeroOffers[HeroIndex]
             || Phase == ArenaPhase.ChoosingHero) Invalid();
-        if (Deck.Count != Picks.Count) Invalid();
+        var selected = new List<string>();
         for (int i = 0; i < Picks.Count; i++) {
             var pick = Picks[i];
+            int companionCount = i == 0 ? rules.OpeningSize - 1 : 0;
             if (pick == null || pick.Index < 0 || pick.Index >= rules.OfferSize || !ValidOffer(pick.Offers, rules.OfferSize)
-                || Deck[i] != pick.Offers[pick.Index]) Invalid();
+                || !ValidCompanions(pick.Offers, pick.Companions, companionCount)) Invalid();
+            selected.Add(pick.Offers[pick.Index]);
+            if (companionCount != 0) selected.AddRange(pick.Companions[pick.Index]);
         }
+        if (!Deck.SequenceEqual(selected)) Invalid();
         if (Phase == ArenaPhase.Drafting) {
-            if (Hero == null || Picks.Count >= rules.DeckSize || !ValidOffer(PendingOffers, rules.OfferSize)) Invalid();
-        } else if (PendingOffers.Count != 0) Invalid();
-        if (Phase == ArenaPhase.Ready && Picks.Count != rules.DeckSize
+            if (Hero == null || Picks.Count >= rules.PickCount || !ValidOffer(PendingOffers, rules.OfferSize)
+                || !ValidCompanions(PendingOffers, PendingCompanions, Picks.Count == 0 ? rules.OpeningSize - 1 : 0)) Invalid();
+        } else if (PendingOffers.Count != 0 || !ValidCompanions(PendingOffers, PendingCompanions, 0)) Invalid();
+        if (Phase == ArenaPhase.Ready && Picks.Count != rules.PickCount
             || Phase != ArenaPhase.RewardPending && (Reward != null || Retired || Wins == rules.MaxWins || Losses == rules.MaxLosses)
-            || Picks.Count < rules.DeckSize && (Wins != 0 || Losses != 0)) Invalid();
+            || Picks.Count < rules.PickCount && (Wins != 0 || Losses != 0)) Invalid();
         if (Phase == ArenaPhase.RewardPending) {
             if (!Retired && Wins != rules.MaxWins && Losses != rules.MaxLosses) Invalid();
             ValidateReward(Reward, RunId, Wins, GrindTier, RulesVersion);
@@ -103,6 +114,11 @@ public sealed class ArenaRun
     internal static bool ValidOffer(List<string> offers, int size) => offers != null && offers.Count == size
         && offers.All(id => id != null && id.Length > 0 && id.Length <= 64 && id.All(c => char.IsLetterOrDigit(c) || c == '_'))
         && offers.Distinct(StringComparer.Ordinal).Count() == offers.Count;
+
+    private static bool ValidCompanions(List<string> offers, List<List<string>> companions, int count) =>
+        companions != null && (count == 0 ? companions.Count == 0
+            : companions.Count == offers.Count && companions.Select((cards, index) =>
+                ValidOffer(cards, count) && !cards.Contains(offers[index])).All(valid => valid));
 
     internal static bool ValidRequest(string id) => !string.IsNullOrWhiteSpace(id) && id.Length <= 128 && !id.Any(char.IsControl);
     internal static void Invalid() => throw new InvalidOperationException("Invalid Arena run record.");

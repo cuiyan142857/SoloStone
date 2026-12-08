@@ -7,8 +7,11 @@ public sealed class ArenaService : IArenaService
     private readonly LocalProfile profile;
     private readonly Func<bool> opponentsAvailable;
 
-    public ArenaService(LocalProfile profile, Func<bool> opponentsAvailable)
+    private readonly int rulesVersion;
+
+    public ArenaService(LocalProfile profile, Func<bool> opponentsAvailable, int rulesVersion = 1)
     {
+        this.rulesVersion = rulesVersion;
         this.profile = profile ?? throw new ArgumentNullException(nameof(profile));
         this.opponentsAvailable = opponentsAvailable ?? throw new ArgumentNullException(nameof(opponentsAvailable));
     }
@@ -16,13 +19,14 @@ public sealed class ArenaService : IArenaService
     public ArenaView View()
     {
         var run = profile.ArenaRun;
-        var rules = DraftRules.Arena(run?.RulesVersion ?? 1);
+        var rules = DraftRules.Arena(run?.RulesVersion ?? rulesVersion);
         return new ArenaView {
             Phase = run?.Phase ?? ArenaPhase.None, RunId = run?.RunId, Wins = run?.Wins ?? 0, Losses = run?.Losses ?? 0,
-            MaxWins = rules.MaxWins, MaxLosses = rules.MaxLosses, MaxSlot = rules.DeckSize,
+            MaxWins = rules.MaxWins, MaxLosses = rules.MaxLosses, MaxSlot = rules.PickCount, PackageDraft = rules.OpeningSize > 1,
             Slot = run == null || run.Hero == null ? 0 : run.Picks.Count + (run.Phase == ArenaPhase.Drafting ? 1 : 0),
             HeroCardId = run?.Hero, HeroOffers = run?.HeroOffers.ToList() ?? new List<string>(),
             Offers = run?.Phase == ArenaPhase.Drafting ? run.PendingOffers.ToList() : new List<string>(),
+            Companions = run?.PendingCompanions.Select(cards => cards.ToList()).ToList() ?? new List<List<string>>(),
             Deck = run?.Deck.ToList() ?? new List<string>(), Reward = ArenaRun.CopyReward(run?.Reward),
             EntryCost = rules.EntryGold, GoldBalance = profile.Gold,
             // Preview only: the generic Standard pack art. The paid set is chosen when the run ends (by missing copies), so no set is promised.
@@ -49,7 +53,7 @@ public sealed class ArenaService : IArenaService
         if (profile.Pending != null) return Error("A match is pending.");
         if (profile.HasPendingRewardPresentation || profile.PackRevealPending) return Error("A reward presentation is pending.");
         if (!opponentsAvailable()) return Error("Arena opponents are unavailable.");
-        var rules = DraftRules.Arena();
+        var rules = DraftRules.Arena(rulesVersion);
         if (profile.Gold < rules.EntryGold) return Error("Arena costs " + rules.EntryGold + " gold. You have " + profile.Gold + " gold.");
         return Change(next => {
             if (next.ArenaEntryRequestIds.Count >= LocalProfile.MaximumArenaRequests) throw new InvalidOperationException("Arena entry receipt limit reached.");
@@ -78,10 +82,14 @@ public sealed class ArenaService : IArenaService
             if (slot == 0) {
                 current.HeroIndex = index; current.Hero = current.HeroOffers[index]; current.Phase = ArenaPhase.Drafting;
                 current.PendingOffers = rules.Offers(current.Seed, 1, current.Hero, current.Deck).ToList();
+                current.PendingCompanions = rules.OpeningCompanions(current.Seed, current.Hero, current.PendingOffers);
             } else {
                 var offers = current.PendingOffers.ToList();
-                current.Picks.Add(new ArenaPick { Offers = offers, Index = index }); current.Deck.Add(offers[index]);
-                if (current.Picks.Count == rules.DeckSize) { current.Phase = ArenaPhase.Ready; current.PendingOffers = new List<string>(); }
+                current.Picks.Add(new ArenaPick { Offers = offers, Index = index, Companions = current.PendingCompanions });
+                current.Deck.Add(offers[index]);
+                if (current.PendingCompanions.Count != 0) current.Deck.AddRange(current.PendingCompanions[index]);
+                current.PendingCompanions = new List<List<string>>();
+                if (current.Picks.Count == rules.PickCount) { current.Phase = ArenaPhase.Ready; current.PendingOffers = new List<string>(); }
                 else current.PendingOffers = rules.Offers(current.Seed, current.Picks.Count + 1, current.Hero, current.Deck).ToList();
             }
         });

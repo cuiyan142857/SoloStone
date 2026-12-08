@@ -8,9 +8,9 @@ if (args.Length == 2 && args[0] == "--deck-premium-owner-save")
     return;
 }
 
-if (args.Length == 2 && args[0] == "--gen-arena-decks")
+if ((args.Length == 2 || args.Length == 3) && args[0] == "--gen-arena-decks")
 {
-    ArenaDeckGenerator.Write(args[1]);
+    ArenaDeckGenerator.Write(args[1], args.Length == 3 ? int.Parse(args[2], System.Globalization.CultureInfo.InvariantCulture) : 1);
     return;
 }
 
@@ -62,7 +62,7 @@ if (args.Length == 0)
 {
     var arenaRoot = Path.Combine(Path.GetTempPath(), "hs-arena-" + Guid.NewGuid());
     Directory.CreateDirectory(arenaRoot);
-    try { ArenaChecks.Run(arenaRoot); NativeArenaBoundary.NativeArena.RunRealServiceTests(arenaRoot); } finally { Directory.Delete(arenaRoot, true); }
+    try { ArenaChecks.BlackEmpire(arenaRoot); ArenaChecks.Run(arenaRoot); NativeArenaBoundary.NativeArena.RunRealServiceTests(arenaRoot); } finally { Directory.Delete(arenaRoot, true); }
     var premiumRoot = Path.Combine(Path.GetTempPath(), "hs-deck-premiums-" + Guid.NewGuid());
     Directory.CreateDirectory(premiumRoot);
     try { DeckPremiumChecks.Run(premiumRoot); } finally { Directory.Delete(premiumRoot, true); }

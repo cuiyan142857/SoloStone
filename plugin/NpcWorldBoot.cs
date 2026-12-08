@@ -20,12 +20,13 @@ internal static class NpcWorldBoot
 
     // casual: its decks join the ranked library (admission "casual": never generated, matched or inferred on the ladder).
     // arena (#6): its drafted decks join the library too (admission "arena": likewise never served by the ladder or Casual).
-    internal static NpcWorldCatalogs LoadCatalogs(CasualDeckCatalog casual, ArenaDeckCatalog arena)
+    internal static NpcWorldCatalogs LoadCatalogs(CasualDeckCatalog casual, ArenaDeckCatalog arena, ArenaDeckCatalog blackEmpire = null)
     {
         NpcWorldJson.Parser = EmbeddedJson.Parse;
         var ranked = NpcDeckLibrary.Parse(Read(NpcDeckLibrary.ResourceName));
         var withCasual = casual == null ? ranked : casual.MergeInto(ranked);
-        return new NpcWorldCatalogs(arena == null ? withCasual : arena.MergeInto(withCasual),
+        var withArena = arena == null ? withCasual : arena.MergeInto(withCasual);
+        return new NpcWorldCatalogs(blackEmpire == null ? withArena : blackEmpire.MergeInto(withArena),
             SkillCatalog.Parse(Read(SkillCatalog.ResourceName)), PersonalityCatalog.Parse(Read(PersonalityCatalog.ResourceName)),
             NpcNotables.Parse(Read(NpcNotables.ResourceName)), NpcNameTables.Parse(Read(NpcNameTables.ResourceName)),
             NpcCosmeticPool.Parse(Read(NpcCosmeticPool.ResourceName)));
@@ -50,7 +51,11 @@ internal static class NpcWorldBoot
         ArenaDeckCatalog arena = null;
         try { NpcWorldJson.Parser = EmbeddedJson.Parse; arena = ArenaDeckCatalog.Parse(Read(ArenaDeckCatalog.ResourceName)); }
         catch (Exception failure) { limited?.Invoke("npc-world arena catalog unavailable: " + failure.Message); }
-        bool installed = NpcWorldRuntime.TryInstallClient(() => NpcWorld.Generate(LoadCatalogs(casual, arena)), PendingNpcForDeck, log, casual, arena);
+        ArenaDeckCatalog blackEmpire = null;
+        try { blackEmpire = ArenaDeckCatalog.Parse(Read("SoloStone.Npc.arena-decks-v2.json")); }
+        catch (Exception failure) { limited?.Invoke("npc-world Black Empire Arena catalog unavailable: " + failure.Message); }
+        bool installed = NpcWorldRuntime.TryInstallClient(() => NpcWorld.Generate(LoadCatalogs(casual, arena, blackEmpire)),
+            PendingNpcForDeck, log, casual, arena, blackEmpire);
         if (installed && ClassicCompatibility.Enabled && LocalDecks.ClassicStarters.Count != 0)
         {
             try { InstallClassic(limited); }

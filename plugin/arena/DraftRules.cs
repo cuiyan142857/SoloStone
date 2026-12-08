@@ -9,9 +9,16 @@ using EngineCard = SabberStoneCore.Model.Card;
 // Versioned inputs and stable integer draws keep every offer reproducible across runtimes and save reloads.
 public sealed class DraftRules
 {
-    public static DraftRules Arena(int version = 1) => version == 1 ? arena.Value
-        : throw new InvalidOperationException("Unknown Arena rules version.");
+    public const int BlackEmpireVersion = 2;
+    public static DraftRules Arena(int version = 1) => version switch {
+        1 => arena.Value,
+        BlackEmpireVersion => blackEmpire.Value,
+        _ => throw new InvalidOperationException("Unknown Arena rules version.")
+    };
     private static readonly Lazy<DraftRules> arena = new Lazy<DraftRules>(() => new DraftRules());
+    private static readonly Lazy<DraftRules> blackEmpire = new Lazy<DraftRules>(() => new DraftRules(version: BlackEmpireVersion));
+    public int OpeningSize => Version == BlackEmpireVersion ? 4 : 1;
+    public int PickCount => DeckSize - OpeningSize + 1;
     public int Version { get; }
     public int EntryGold { get; }
     public int DeckSize { get; }
@@ -32,12 +39,13 @@ public sealed class DraftRules
     internal static Action<string> FallbackLog;
     internal static bool fallbackLogged;
 
-    private DraftRules(EngineCard[] poolOverride = null)
+    private DraftRules(EngineCard[] poolOverride = null, int version = 1)
     {
         using (var stream = typeof(DraftRules).Assembly.GetManifestResourceStream("SoloStone.Arena.arena-rules-v1.json"))
         {
             var root = EmbeddedJson.Object(EmbeddedJson.Read(stream));
-            Version = Required(root, "version"); EntryGold = Required(root, "entryGold");
+            if (Required(root, "version") != 1) throw new InvalidOperationException("Invalid Arena base rules version.");
+            Version = version; EntryGold = Required(root, "entryGold");
             DeckSize = Required(root, "deckSize"); OfferSize = Required(root, "offerSize");
             MaxWins = Required(root, "maxWins"); MaxLosses = Required(root, "maxLosses");
             classWeight = Required(root, "classWeight");
@@ -53,14 +61,25 @@ public sealed class DraftRules
                 return new[] { Required(row, "packs"), Required(row, "gold"), Required(row, "dust") };
             }).ToArray();
         }
-        if (Version != 1 || EntryGold <= 0 || DeckSize <= 0 || OfferSize < 2 || MaxWins <= 0 || MaxLosses <= 0
+        if (EntryGold <= 0 || DeckSize <= 0 || OfferSize < 2 || MaxWins <= 0 || MaxLosses <= 0
             || classWeight <= 0 || heroes.Distinct().Count() != heroes.Length || heroes.Length < OfferSize
             || rarities.Length == 0 || rarities.Any(row => row.Value <= 0 || row.Key == Rarity.LEGENDARY)
             || rewards.Length != MaxWins + 1 || rewards.Any(row => row.Any(value => value < 0)))
             throw new InvalidOperationException("Invalid Arena rules.");
         if (poolOverride != null) { pool = new Lazy<EngineCard[]>(() => poolOverride); return; }
-        pool = new Lazy<EngineCard[]>(() => LocalCardCatalog.ActivePoolIds().Select(Cards.FromId).Where(LocalCardCatalog.IsStandard).Where(Eligible)
+        pool = new Lazy<EngineCard[]>(() => (Version == BlackEmpireVersion
+            ? BlackEmpireCards() : LocalCardCatalog.ActivePoolIds().Select(Cards.FromId).Where(LocalCardCatalog.IsStandard)).Where(Eligible)
             .OrderBy(card => card.Id, StringComparer.Ordinal).ToArray());
+    }
+
+    private static IEnumerable<EngineCard> BlackEmpireCards()
+    {
+#if ENGINE_SOURCE
+        var policy = OfflinePoolPolicy.Load();
+        return Cards.All.Where(card => policy.IsStandard(card, "black-empire"));
+#else
+        throw new InvalidOperationException("Black Empire Arena requires the bundled rules engine.");
+#endif
     }
 
     private static int Required(JsonNode row, string key) =>
@@ -93,14 +112,10 @@ public sealed class DraftRules
     public IReadOnlyList<string> Offers(long seed, int slot, string hero, IEnumerable<string> deck)
     {
         var ids = deck.ToArray();
-        if (!heroes.Contains(hero) || slot < 1 || slot > DeckSize || ids.Length != slot - 1)
+        if (!heroes.Contains(hero) || slot < 1 || slot > PickCount || ids.Length != (slot == 1 ? 0 : slot + OpeningSize - 2))
             throw new InvalidOperationException("Invalid draft slot or hero.");
         int decision = StableSeed.Derive(seed, Version, slot, Hash(hero), Hash(string.Join("|", ids)));
-        var heroClass = LocalDecks.HeroClass(hero);
-        // Runes matter for Death Knight only; a drafted card a later card-data update no longer knows adds none instead of throwing.
-        var runes = hero == "HERO_11" ? LocalDecks.RuneCounts(ids.Select(KnownCard).Where(card => card != null)) : new int[3];
-        var allowed = pool.Value.Where(card => LocalDecks.IsAllowedInDeck(card, heroClass)
-            && (hero != "HERO_11" || Enumerable.Range(0, 3).Sum(i => Math.Max(runes[i], card[(GameTag)(2196 + i)])) <= 3)).ToArray();
+        var allowed = Allowed(hero, ids).ToArray();
         Rarity rarity = Rarity.LEGENDARY;
         if (slot != 1)
         {
@@ -108,7 +123,11 @@ public sealed class DraftRules
             foreach (var row in rarities) { roll -= row.Value; if (roll < 0) { rarity = row.Key; break; } }
         }
         var candidates = allowed.Where(card => card.Rarity == rarity || rarity == Rarity.COMMON && card.Rarity == Rarity.FREE).ToList();
-        if (candidates.Count < OfferSize) candidates = Fallback(allowed, rarity, slot);
+        if (candidates.Count < OfferSize)
+        {
+            if (slot == 1 && OpeningSize > 1) throw new InvalidOperationException("Arena cannot offer three legendary packages.");
+            candidates = Fallback(OpeningSize > 1 ? allowed.Where(card => card.Rarity != Rarity.LEGENDARY).ToArray() : allowed, rarity, slot);
+        }
         var result = new List<string>();
         for (int i = 0; i < OfferSize; i++)
         {
@@ -118,6 +137,42 @@ public sealed class DraftRules
             result.Add(chosen.Id); candidates.Remove(chosen);
         }
         return result.AsReadOnly();
+    }
+
+    private IEnumerable<EngineCard> Allowed(string hero, IEnumerable<string> deck)
+    {
+        var heroClass = LocalDecks.HeroClass(hero);
+        var runes = hero == "HERO_11" ? LocalDecks.RuneCounts(deck.Select(KnownCard).Where(card => card != null)) : new int[3];
+        return pool.Value.Where(card => LocalDecks.IsAllowedInDeck(card, heroClass)
+            && (hero != "HERO_11" || Enumerable.Range(0, 3).Sum(i => Math.Max(runes[i], card[(GameTag)(2196 + i)])) <= 3));
+    }
+
+    internal List<List<string>> OpeningCompanions(long seed, string hero, IEnumerable<string> anchors)
+    {
+        var result = new List<List<string>>();
+        if (OpeningSize == 1) return result;
+        foreach (var anchor in anchors)
+        {
+            var cards = new List<string> { anchor };
+            for (int i = 1; i < OpeningSize; i++)
+            {
+                var candidates = Allowed(hero, cards)
+                    .Where(card => card.Rarity != Rarity.LEGENDARY && !cards.Contains(card.Id)).ToArray();
+                if (candidates.Length == 0) throw new InvalidOperationException("Arena cannot fill an opening package.");
+                var legendary = Cards.FromId(anchor);
+                int Weight(EngineCard card) => ClassWeight(card) * (card.SharesRaceWith(legendary) ? 3 : 1);
+                int roll = StableSeed.Index(StableSeed.Derive(seed, Version, Hash(anchor), i), candidates.Sum(Weight));
+                foreach (var card in candidates)
+                {
+                    roll -= Weight(card);
+                    if (roll >= 0) continue;
+                    cards.Add(card.Id);
+                    break;
+                }
+            }
+            result.Add(cards.Skip(1).ToList());
+        }
+        return result;
     }
 
     // A future pool change can leave a rarity bucket (or the legendary first pick) under OfferSize. The offer never fails: it widens
@@ -189,20 +244,26 @@ public sealed class DraftBotResult
 
 public static class DraftBot
 {
-    public static DraftBotResult Draft(long seed, double skill)
+    public static DraftBotResult Draft(long seed, double skill, int version = 1)
     {
         if (double.IsNaN(skill) || skill < 0 || skill > 1) throw new ArgumentOutOfRangeException(nameof(skill));
-        var rules = DraftRules.Arena();
+        var rules = DraftRules.Arena(version);
         var result = new DraftBotResult { Hero = rules.HeroOffers(seed)[0] };
-        for (int slot = 1; slot <= rules.DeckSize; slot++)
+        for (int slot = 1; slot <= rules.PickCount; slot++)
         {
-            var choices = rules.Offers(seed, slot, result.Hero, result.Deck)
-                .Select(id => new { Id = id, Score = Score(Cards.FromId(id), result.Deck) })
+            var offers = rules.Offers(seed, slot, result.Hero, result.Deck);
+            var companions = slot == 1 ? rules.OpeningCompanions(seed, result.Hero, offers) : new List<List<string>>();
+            var choices = offers
+                .Select((id, index) => new { Id = id, Index = index, Score = companions.Count == 0
+                    ? Score(Cards.FromId(id), result.Deck)
+                    : new[] { id }.Concat(companions[index]).Average(card => Score(Cards.FromId(card), result.Deck)) })
                 .OrderByDescending(row => row.Score).ThenBy(row => row.Id, StringComparer.Ordinal).ToArray();
             int index = StableSeed.Index(StableSeed.Derive(seed, slot, 0x424f54), 10000) < (1 - skill) * 8000 ? 1 : 0;
-            result.Deck.Add(choices[index].Id); result.Quality += choices[index].Score;
+            result.Deck.Add(choices[index].Id);
+            if (companions.Count != 0) result.Deck.AddRange(companions[choices[index].Index]);
+            result.Quality += choices[index].Score;
         }
-        result.Quality /= rules.DeckSize;
+        result.Quality /= rules.PickCount;
         return result;
     }
 

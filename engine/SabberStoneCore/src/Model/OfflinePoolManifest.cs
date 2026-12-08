@@ -64,23 +64,30 @@ namespace SabberStoneCore.Model
             Hash = Sha256(CanonicalText());
         }
 
-        internal OfflinePoolManifest(OfflinePoolPolicy policy, string policyVersion, string samplingVersion)
+        private const string ArenaBlackEmpireVersion = "arena-black-empire/1";
+        private static readonly Lazy<OfflinePoolManifest> ArenaBlackEmpireCache = new Lazy<OfflinePoolManifest>(() =>
+            new OfflinePoolManifest(OfflinePoolPolicy.Load(), ArenaBlackEmpireVersion, CurrentSamplingVersion, "black-empire"));
+        internal static OfflinePoolManifest ArenaBlackEmpire => ArenaBlackEmpireCache.Value;
+
+        internal OfflinePoolManifest(OfflinePoolPolicy policy, string policyVersion, string samplingVersion, string arenaMeta = null)
         {
             PolicyVersion = policyVersion; SamplingVersion = samplingVersion;
-            Sets = Array.AsReadOnly(policy.Sets.ToArray());
-            var selectedMeta = policy.Metas.SingleOrDefault(m => m.Id == policy.ActiveMetaId);
+            var selectedMeta = policy.Metas.SingleOrDefault(m => m.Id == (arenaMeta ?? policy.ActiveMetaId));
+            if (arenaMeta != null && selectedMeta == null) throw new InvalidDataException("Arena meta is absent.");
+            Sets = Array.AsReadOnly((arenaMeta == null ? policy.Sets : selectedMeta.Sets).ToArray());
             // Frozen v1 catalogs predate meta metadata and always used Black Empire.
-            NewestSetId = selectedMeta == null ? 1994 : selectedMeta.SetIds[policy.NewestSet];
+            NewestSetId = selectedMeta == null ? 1994 : selectedMeta.SetIds[selectedMeta.NewestSet];
             var members = policy.Members.OrderBy(m => m.DbfId).ToArray();
             if (members.Select(m => m.DbfId).Distinct().Count() != members.Length ||
                 members.Select(m => m.CardId).Distinct(StringComparer.Ordinal).Count() != members.Length)
                 throw new InvalidDataException("Duplicate/conflicting manifest identity");
-            Standard = Array.AsReadOnly(members.Where(m => m.Scope == "Standard").ToArray());
-            Past = Array.AsReadOnly(members.Where(m => m.Scope == "Past").ToArray());
+            Standard = Array.AsReadOnly(members.Where(m => arenaMeta == null ? m.Scope == "Standard"
+                : Sets.Contains(m.Set) || selectedMeta.ExtraCards.Contains(m.CardId)).ToArray());
+            Past = Array.AsReadOnly(members.Where(m => m.Scope == "Past" && (arenaMeta == null || !Standard.Contains(m))).ToArray());
 
             var metadata = new StringBuilder("offline-pool-metadata\n");
             Record(metadata, "client-build", policy.ClientBuild);
-            if (policy.ActiveMetaId != null) Record(metadata, "active-meta", policy.ActiveMetaId);
+            if (policy.ActiveMetaId != null) Record(metadata, "active-meta", arenaMeta ?? policy.ActiveMetaId);
             foreach (var meta in policy.Metas.OrderBy(m => m.Id, StringComparer.Ordinal))
             {
                 Record(metadata, "meta", meta.Id);
@@ -123,7 +130,8 @@ namespace SabberStoneCore.Model
         {
             try
             {
-                var installed = policyVersion == "classic-v2" ? Classic : Installed;
+                var installed = policyVersion == "classic-v2" ? Classic
+                    : policyVersion == ArenaBlackEmpireVersion ? ArenaBlackEmpire : Installed;
                 if (policyVersion != installed.PolicyVersion || manifestHash != installed.Hash)
                     throw new SerializationException("Snapshot offline pool policy/hash missing or mismatched.");
                 return installed;

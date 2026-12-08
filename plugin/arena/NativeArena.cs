@@ -21,7 +21,13 @@ internal static partial class NativeArena
             return Math.Max(1, BitConverter.ToInt64(hash.ComputeHash(Encoding.UTF8.GetBytes(view.RunId)), 0) & long.MaxValue);
     }
     // Native slots count the hero as choice zero; the service's own slot remains opaque to the transport.
-    private static int NativeSlot(ArenaView view) => view.Phase == ArenaPhase.None || view.Phase == ArenaPhase.ChoosingHero ? 0 : view.Deck.Count + 1;
+    private static int NativeSlot(ArenaView view)
+    {
+        if (view.Phase == ArenaPhase.None || view.Phase == ArenaPhase.ChoosingHero) return 0;
+        // The native draft advances by one choice even when that choice adds several cards.
+        if (!view.PackageDraft) return view.Deck.Count + 1;
+        return view.Phase == ArenaPhase.Drafting ? view.Slot : view.MaxSlot + 1;
+    }
     private sealed class Reply
     {
         internal int Id, Frame;
@@ -344,7 +350,7 @@ internal static partial class NativeArena
         ArenaView view = Mutate(service => service.Choose(before.Slot, __2 - 1));
         if (view != null)
             Queue(ChosenId, "GetDraftChosen", new Network.DraftChosen {
-                ChosenCard = new Network.CardChoice { CardDef = before.Phase == ArenaPhase.ChoosingHero ? HeroCard(chosen) : Card(chosen) },
+                ChosenCard = Choice(before, chosen, __2 - 1),
                 SlotType = SlotType(view), NextChoices = Choices(view) });
         return false;
     }
@@ -493,9 +499,16 @@ internal static partial class NativeArena
     private static List<DraftSlotType> SlotTypes() => new List<DraftSlotType> { DraftSlotType.DRAFT_SLOT_HERO, DraftSlotType.DRAFT_SLOT_CARD };
     private static NetCache.CardDefinition Card(string id) => new NetCache.CardDefinition { Name = id ?? string.Empty, Premium = TAG_PREMIUM.NORMAL };
     private static NetCache.CardDefinition HeroCard(string id) => Card(DisplayHero(id));
-    private static List<Network.CardChoice> Choices(ArenaView view) => view.Phase == ArenaPhase.ChoosingHero
-        ? view.HeroOffers.Select(id => new Network.CardChoice { CardDef = HeroCard(id) }).ToList()
-        : view.Offers.Select(id => new Network.CardChoice { CardDef = Card(id) }).ToList();
+    private static Network.CardChoice Choice(ArenaView view, string id, int index)
+    {
+        var choice = new Network.CardChoice { CardDef = view.Phase == ArenaPhase.ChoosingHero ? HeroCard(id) : Card(id) };
+        if (view.Companions.Count != 0) choice.PackageCardDefs = view.Companions[index].Select(Card).ToList();
+        return choice;
+    }
+
+    private static List<Network.CardChoice> Choices(ArenaView view) =>
+        (view.Phase == ArenaPhase.ChoosingHero ? view.HeroOffers : view.Offers)
+            .Select((id, index) => Choice(view, id, index)).ToList();
     internal static Network.DraftChoicesAndContents BuildContents(ArenaView view)
     {
         var contents = new Network.DraftChoicesAndContents { Slot = NativeSlot(view), RedraftSlot = -1, MaxSlot = view.MaxSlot,

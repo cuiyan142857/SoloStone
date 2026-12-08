@@ -723,6 +723,7 @@ public sealed class NativeMatch
     public string EngineStartHero { get; private set; }
     public string EngineStartOpponentHero { get; private set; }
     public string EngineStartCards { get; private set; }
+    internal bool BlackEmpireArena { get; set; }
     internal bool IsClassic => playerDeck?.IsClassic == true;
     public int EngineStartCount { get; private set; }
     public int Seed => seed;
@@ -976,6 +977,7 @@ public sealed class NativeMatch
                 EnableCorpses = !classic,
                 // The live match is FT_WILD (the client shows the format), but random effects play the Standard pool; an
                 // encounter (a run's boss fight, a debug scenario's boss keys) plays the Wild pool its legacy cards come from.
+                ArenaBlackEmpirePool = BlackEmpireArena,
                 PoolFormat = classic ? SabberStoneCore.Config.GenerationFormat.Classic : setup != null ? SabberStoneCore.Config.GenerationFormat.Wild : SabberStoneCore.Config.GenerationFormat.Standard,
                 Player1Sideboards = setup != null && setup.ReplacesPlayerDeck ? null : playerDeck?.Sideboards,
                 Player2Sideboards = setup != null && setup.ReplacesNpcDeck ? null : opponentDeck?.Sideboards,

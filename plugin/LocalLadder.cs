@@ -255,7 +255,8 @@ internal static class LocalLadder
                 // Before PrepareLocalMatch: NativeMatch resolves the world NPC's profile and library deck through S1/S5.
                 if (!arena) NpcWorldRuntime.Begin(encounter);   // ArenaEncounter already began it (before it resolved the deck)
             }
-            var prepared = ClientBridge.PrepareLocalMatch(selected, opponent.Id, seed, classic ? profile.ClassicLadder.StarIndex : profile.Stars, personal ? resolved : null, premiumEntries);   // arena: the deck is served by key
+            var prepared = ClientBridge.PrepareLocalMatch(selected, opponent.Id, seed, classic ? profile.ClassicLadder.StarIndex : profile.Stars, personal ? resolved : null, premiumEntries,
+                arena && profile.ArenaRun.RulesVersion == DraftRules.BlackEmpireVersion);   // arena: the deck is served by key
             // Rivals-lite: the NPC's memory from SETTLED history only (no Pending exists yet: refused above). Every world
             // encounter, ladder or a playtest knob naming a world NPC id; fixed-deck playtests have no encounter and no memory.
             // Presentation only (name plate, emote choice), set before the match starts.
@@ -421,8 +422,8 @@ internal static class LocalLadder
     private static NpcEncounter ArenaEncounter(out LocalDeck deck)
     {
         deck = null;
-        var matchmaker = NpcWorldRuntime.Arena ?? throw new InvalidOperationException("Arena opponents are unavailable.");
         var run = profile.ArenaRun ?? throw new InvalidOperationException("No Arena run.");
+        var matchmaker = NpcWorldRuntime.ArenaFor(run.RulesVersion == DraftRules.BlackEmpireVersion) ?? throw new InvalidOperationException("Arena opponents are unavailable.");
         var played = profile.History.Where(match => match.ArenaRunId == run.RunId && match.Result != null).ToList();
         var request = new ArenaRequest(run.Seed, played.Count, run.Wins, run.Losses,
             played.Where(match => match.NpcDeckId != null).Select(match => match.NpcDeckId), played.Where(match => match.NpcId != null).Select(match => match.NpcId),

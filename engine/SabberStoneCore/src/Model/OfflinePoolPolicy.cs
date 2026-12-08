@@ -70,7 +70,12 @@ namespace SabberStoneCore.Model
         // Deck legality only: game pools keep using AllowsCard.
         public bool IsStandard(Card card)
         {
-            var meta = Metas.SingleOrDefault(m => m.Sets.SequenceEqual(Sets));
+            return IsStandard(card, ActiveMetaId);
+        }
+
+        public bool IsStandard(Card card, string metaId)
+        {
+            var meta = Metas.SingleOrDefault(m => m.Id == metaId);
             return card != null && meta != null && (meta.SetIds.Values.Contains((int)card.Set) || meta.ExtraCards.Contains(card.Id));
         }
         public bool IsStandardSet(int setId) =>
